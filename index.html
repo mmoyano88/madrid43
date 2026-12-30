@@ -12,11 +12,33 @@
 </head>
 <body>
   <main>
-    <h1>Madrid43</h1>
-    <p id="msg" role="status">Cargando…</p>
-    <button id="login" hidden>Entrar con Google</button>
-    <ul id="list"></ul>
-    <button id="logout" class="soft" hidden>Cerrar sesión</button>
+    <header>
+      <button id="back" class="round" aria-label="Volver" hidden>‹</button>
+      <h1 id="title">Madrid43</h1>
+      <button id="refresh" class="round" aria-label="Actualizar" hidden>↻</button>
+    </header>
+    <p id="msg" role="status"></p>
+    <button id="login" class="primary" hidden>Entrar con Google</button>
+
+    <section id="home" hidden>
+      <div id="week"></div>
+      <div class="card"><h2>Próximos eventos</h2><div id="next"></div></div>
+      <div class="card"><h2>Menú de hoy</h2><p class="soft">Disponible cuando hagamos el menú semanal.</p></div>
+      <nav>
+        <a href="#agenda">📅<span>Agenda</span></a>
+        <a aria-disabled="true">🛒<span>Compra</span></a>
+        <a aria-disabled="true">🍽️<span>Menú</span></a>
+        <a aria-disabled="true">📝<span>Notas</span></a>
+        <a aria-disabled="true">💶<span>Cuentas</span></a>
+        <a aria-disabled="true">📁<span>Documentos</span></a>
+      </nav>
+      <button id="logout">Cerrar sesión</button>
+    </section>
+
+    <section id="agenda" hidden>
+      <div id="filters"></div>
+      <div id="days"></div>
+    </section>
   </main>
   <script src="https://accounts.google.com/gsi/client" async></script>
   <script src="./app.js" defer></script>
