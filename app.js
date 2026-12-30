@@ -1,6 +1,5 @@
 "use strict";
-// PEGA AQUÍ la URL de la aplicación web de Apps Script (termina en /exec)
-const API_URL = "PEGA_AQUI";
+const API_URL = "https://script.google.com/macros/s/AKfycbzc0L_oQG9eoeaoIaTpAajyP1B7auDxwHp5qUlipwTL7HP-tvnjdZ4h_IfcD-knQK-eDQ/exec";
 const CLIENT_ID = "101841005683-7kuvabg8udpdgqncqqd2chjm01tt39b6.apps.googleusercontent.com";
 const SCOPES = "openid email profile https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly";
 
