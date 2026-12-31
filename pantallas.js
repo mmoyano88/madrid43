@@ -204,6 +204,52 @@ function pantallaDocs() {
 function pintarModulo(mod) {
   const protegido = mod === "cuentas" || mod === "docs";
   if (protegido && !pinToken) privado = {};
-  const pintar = { compra: pantallaCompra, menu: pantallaMenu, notas: pantallaNotas, cuentas: pantallaCuentas, docs: pantallaDocs }[mod];
+  const pintar = { buscar: pantallaBuscar, ajustes: pantallaAjustes, compra: pantallaCompra, menu: pantallaMenu, notas: pantallaNotas, cuentas: pantallaCuentas, docs: pantallaDocs }[mod];
   $("modulo").replaceChildren(...(protegido && !pinToken ? pedirPin() : pintar()).filter(Boolean));
+}
+
+// ---------- Buscador ----------
+TITULOS.buscar = "Buscar";
+TITULOS.ajustes = "Configuración";
+let consulta = "";
+function pantallaBuscar() {
+  const res = h("div", {});
+  const pintar = () => {
+    const r = buscar(consulta);
+    const bloque = (t, items) => items.length && card(t, items);
+    res.replaceChildren(...[
+      bloque("Compra", r.compra.map(ficha)),
+      bloque("Agenda", r.agenda.map((e) => editable(row(e, e.start.slice(0, 10)), e))),
+      bloque("Recetas", r.recetas.map((x) => btn(x.nombre, () => editarReceta(x)))),
+      bloque("Notas", r.notas.map((n) => btn(n.titulo || "Sin título", () => editarNota(n)))),
+      consulta && !Object.values(r).some((x) => x.length) && suave("Sin resultados."),
+    ].filter(Boolean));
+  };
+  const input = h("input", { type: "search", placeholder: "Buscar en la app…", value: consulta, oninput: (e) => { consulta = e.target.value; pintar(); } });
+  pintar();
+  return [h("div", { className: "fila" }, input), res];
+}
+
+// ---------- Configuración ----------
+const VERSION = 9;
+const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
+const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
+const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");
+function cambiarPin() {
+  formulario("Cambiar PIN", [["actual", "PIN actual", "password"], ["nuevo", "PIN nuevo (4 cifras)", "password"]],
+    (r) => intentar(async () => { await unlock(r.actual, r.nuevo); lock(); setTimeout(() => say("PIN cambiado."), 0); }));
+}
+function pantallaAjustes() {
+  const inicio = h("input", { type: "date", value: ajuste("menu_inicio_ciclo") });
+  inicio.onchange = () => inicio.value && saveRow("Ajustes", { clave: "menu_inicio_ciclo", valor: inicio.value });
+  return [
+    card("Color de la app", h("div", { className: "fila" }, COLORES.map(([v, n]) => {
+      const b = btn(n, () => saveRow("Ajustes", { clave: "accent_color", valor: v }));
+      b.style.background = v; b.style.color = "#fff";
+      return b;
+    }))),
+    card("Menú semanal", suave("Lunes en el que empieza la semana 1:"), inicio),
+    card("Seguridad", btn("Cambiar PIN", cambiarPin)),
+    card("Sesión", btn("Cerrar sesión", () => $("logout").click())),
+    suave(`Madrid43 · versión ${VERSION}`)];
 }

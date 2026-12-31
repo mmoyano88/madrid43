@@ -44,3 +44,6 @@ dialog label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 1
 summary { padding: 10px 0; }
 .casilla { display: block; text-align: left; padding: 0; }
 .toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: 470px; margin: auto; display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 8px 18px; background: #222; color: #fff; border-radius: 28px; }
+.primary, button.on, .ficha.on { background: var(--acento, #1f6f5c); }
+nav a small { display: block; font-weight: 800; color: var(--acento, #1f6f5c); }
+header h1 { flex: 1; }

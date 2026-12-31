@@ -211,6 +211,12 @@ function render() {
   $("back").hidden = !logged || !(agenda || mod);
   $("refresh").hidden = !logged;
   $("title").textContent = !logged ? "Madrid43" : agenda ? "Agenda" : mod ? TITULOS[mod] : fmt(today(), { weekday: "long", day: "numeric" });
+  document.querySelectorAll(".extra").forEach((b) => (b.hidden = !logged || agenda || !!mod));
+  aplicarColor();
+  const n = articulos("compra").filter((a) => a.pendiente).length;
+  const tile = document.querySelector('nav a[href="#compra"]');
+  tile.querySelector("small")?.remove();
+  if (n) tile.append(h("small", {}, `${n} pendientes`));
   if (logged) agenda ? renderAgenda() : mod ? pintarModulo(mod) : renderHome();
 }
 
