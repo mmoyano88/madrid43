@@ -82,3 +82,27 @@ function buscar(texto) {
     notas: tabla("Notas").filter((n) => hay(n.titulo, n.subtitulo, n.texto)),
   };
 }
+
+// Añade a la compra los ingredientes elegidos (los que no estaban ya pendientes).
+const anadirIngredientes = (elegidos, lista = "compra") => elegidos.forEach((i) => anadir(i.nombre, lista));
+
+// ---------- Notas: casillas guardadas como "- [ ]" dentro del texto ----------
+const CASILLA = /^- \[( |x)\] ?/;
+const guardarTexto = (id, lineas) => saveRow("Notas", { id, texto: lineas.join("\n") });
+const lineasDe = (id) => String(tabla("Notas").find((n) => n.id === id)?.texto ?? "").split("\n");
+
+function alternarCasilla(id, n) {
+  const l = lineasDe(id);
+  if (!CASILLA.test(l[n])) return;
+  l[n] = l[n].replace(CASILLA, (_, x) => `- [${x === "x" ? " " : "x"}] `);
+  guardarTexto(id, l);
+}
+
+const anadirCasilla = (id, texto = "") => guardarTexto(id, [...lineasDe(id).filter((x, i, l) => x || i < l.length - 1), `- [ ] ${texto}`]);
+
+// Las marcadas pasan al final, sin cambiar el orden del resto.
+function marcadasAlFinal(id) {
+  const l = lineasDe(id);
+  const hecha = (x) => x.startsWith("- [x]");
+  guardarTexto(id, [...l.filter((x) => !hecha(x)), ...l.filter(hecha)]);
+}

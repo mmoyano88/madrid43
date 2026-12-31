@@ -167,14 +167,15 @@ function renderHome() {
   const m = menuDe(now);
   $("menu").textContent = [m.comida && "Comida: " + m.comida, m.cena && "Cena: " + m.cena].filter(Boolean).join(" · ") || "Sin menú para hoy.";
   const time = new Date().toLocaleTimeString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 5);
-  const next = visible().filter((e) => lastDay(e) > now || (lastDay(e) === now && (e.allDay || e.end.slice(11, 16) > time || e.end.slice(0, 10) > now))).slice(0, 5);
+  const fam = data?.calendars.find((c) => c.familia)?.id;
+  const next = visible().filter((e) => e.cal === fam).filter((e) => lastDay(e) > now || (lastDay(e) === now && (e.allDay || e.end.slice(11, 16) > time || e.end.slice(0, 10) > now))).slice(0, 5);
   $("next").replaceChildren(...next.map((e) => {
     const day = e.start.slice(0, 10) < now ? now : e.start.slice(0, 10);
     const r = row(e, day);
     r.lastChild.textContent = `${day === now ? "Hoy" : fmt(day, { weekday: "short", day: "numeric" })} ${e.allDay ? "" : r.lastChild.textContent}`;
     return r;
   }));
-  if (!next.length) $("next").append(el("p", { className: "soft" }, data ? "No hay eventos próximos." : "Cargando…"));
+  if (!next.length) $("next").append(el("p", { className: "soft" }, data ? "No hay eventos próximos en Familia." : "Cargando…"));
 }
 
 function renderAgenda() {

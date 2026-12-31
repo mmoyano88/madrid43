@@ -1,4 +1,4 @@
-const CACHE = "madrid43-v6";
+const CACHE = "madrid43-v7";
 const FILES = ["./", "./index.html", "./app.js", "./logica.js", "./styles.css", "./icon.svg", "./manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
