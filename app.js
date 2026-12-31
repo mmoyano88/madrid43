@@ -125,7 +125,7 @@ async function unlock(pin, nuevo) {
 const secure = (action, body = {}) => api(action, { ...body, pinToken });
 const lock = () => { pinToken = null; };
 window.addEventListener("hashchange", lock);
-document.addEventListener("visibilitychange", () => { if (document.hidden) lock(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && !eligiendo) lock(); });
 
 // Funciones que usarán las pantallas. Las fechas van como en Google (el fin de "todo el día" es el día siguiente).
 const saveEvent = (ev) => enqueue("saveEvent", { event: { ...ev, id: ev.id || newId() }, isNew: !ev.id });
@@ -195,7 +195,7 @@ function renderAgenda() {
     if (!list.length && d !== selected) continue;
     cards.push(el("div", { className: "card" + (d === today() ? " today" : "") },
       el("h2", {}, fmt(d, { weekday: "long", day: "numeric", month: "long" })),
-      ...(list.length ? list.map((e) => row(e, d)) : [el("p", { className: "soft" }, "Sin eventos.")])));
+      ...(list.length ? list.map((e) => editable(row(e, d), e)) : [el("p", { className: "soft" }, "Sin eventos.")])));
   }
   $("days").replaceChildren(...cards);
 }
@@ -203,13 +203,15 @@ function renderAgenda() {
 function render() {
   const logged = Boolean(session());
   const agenda = location.hash === "#agenda";
+  const mod = TITULOS[location.hash.slice(1)] ? location.hash.slice(1) : "";
   $("login").hidden = logged;
-  $("home").hidden = !logged || agenda;
+  $("home").hidden = !logged || agenda || !!mod;
+  $("modulo").hidden = !logged || !mod;
   $("agenda").hidden = !logged || !agenda;
-  $("back").hidden = !logged || !agenda;
+  $("back").hidden = !logged || !(agenda || mod);
   $("refresh").hidden = !logged;
-  $("title").textContent = !logged ? "Madrid43" : agenda ? "Agenda" : fmt(today(), { weekday: "long", day: "numeric" });
-  if (logged) agenda ? renderAgenda() : renderHome();
+  $("title").textContent = !logged ? "Madrid43" : agenda ? "Agenda" : mod ? TITULOS[mod] : fmt(today(), { weekday: "long", day: "numeric" });
+  if (logged) agenda ? renderAgenda() : mod ? pintarModulo(mod) : renderHome();
 }
 
 let loading = false;

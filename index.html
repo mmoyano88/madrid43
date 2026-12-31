@@ -26,22 +26,27 @@
       <div class="card"><h2>Menú de hoy</h2><p class="soft" id="menu">Sin menú para hoy.</p></div>
       <nav>
         <a href="#agenda">📅<span>Agenda</span></a>
-        <a aria-disabled="true">🛒<span>Compra</span></a>
-        <a aria-disabled="true">🍽️<span>Menú</span></a>
-        <a aria-disabled="true">📝<span>Notas</span></a>
-        <a aria-disabled="true">💶<span>Cuentas</span></a>
-        <a aria-disabled="true">📁<span>Documentos</span></a>
+        <a href="#compra">🛒<span>Compra</span></a>
+        <a href="#menu">🍽️<span>Menú</span></a>
+        <a href="#notas">📝<span>Notas</span></a>
+        <a href="#cuentas">💶<span>Cuentas</span></a>
+        <a href="#docs">📁<span>Documentos</span></a>
       </nav>
       <button id="logout">Cerrar sesión</button>
     </section>
 
     <section id="agenda" hidden>
       <div id="filters"></div>
+      <button class="primary" onclick="editarEvento()">+ Evento en Familia</button>
       <div id="days"></div>
     </section>
+
+    <section id="modulo" hidden></section>
   </main>
   <script src="https://accounts.google.com/gsi/client" async></script>
   <script src="./logica.js" defer></script>
+  <script src="./iconos.js" defer></script>
+  <script src="./pantallas.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>
