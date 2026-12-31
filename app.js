@@ -19,6 +19,7 @@ const fmt = (d, o) => new Date(d).toLocaleDateString("es-ES", { timeZone: "UTC",
 const lastDay = (e) => e.allDay ? addDays(e.end, -1) : (e.end.slice(11, 16) === "00:00" && e.end.slice(0, 10) > e.start.slice(0, 10) ? addDays(e.end.slice(0, 10), -1) : e.end.slice(0, 10));
 
 let data = store.get("events", null);
+let compra = store.get("compra", null);
 let selected = today();
 
 function el(tag, props = {}, ...children) {
@@ -37,11 +38,84 @@ async function api(action, body = {}) {
   return out.data;
 }
 
+// La cola de cambios no se borra si caduca la sesión: se envía al volver a entrar.
 function forget() {
-  localStorage.removeItem("m43-session");
-  localStorage.removeItem("m43-events");
-  data = null;
+  ["session", "events", "compra"].forEach((k) => localStorage.removeItem("m43-" + k));
+  data = compra = null;
 }
+
+// ---------- Cambios sin conexión ----------
+const queue = () => store.get("queue", []);
+const newId = () => crypto.randomUUID().replace(/-/g, "");
+
+// Aplica un cambio pendiente sobre la copia del móvil.
+function apply({ action, body }) {
+  if (data && action === "saveEvent") {
+    const cal = data.calendars.find((c) => c.familia)?.id;
+    data.events = [...data.events.filter((e) => e.id !== body.event.id), { ...body.event, cal }];
+  }
+  if (data && action === "deleteEvent") data.events = data.events.filter((e) => e.id !== body.id);
+  if (compra && action === "sync") {
+    for (const { tabla, row, borrar } of body.ops) {
+      const id = borrar || row.id;
+      const old = compra[tabla].find((x) => x.id === id);
+      compra[tabla] = compra[tabla].filter((x) => x.id !== id);
+      if (row && !row.borrado) compra[tabla].push({ ...old, ...row });
+    }
+  }
+}
+
+function saveCopy() {
+  if (data) store.set("events", data);
+  if (compra) store.set("compra", compra);
+}
+
+function enqueue(action, body) {
+  const item = { key: newId(), action, body };
+  store.set("queue", [...queue(), item]);
+  apply(item);
+  saveCopy();
+  render();
+  flush().then(status);
+}
+
+// Envía la cola en orden. Sin red se detiene y lo reintenta más tarde.
+let sending = null;
+function flush() {
+  sending ??= (async () => {
+    while (session() && queue().length) {
+      const item = queue()[0];
+      try {
+        await api(item.action, item.body);
+      } catch (e) {
+        if (!session() || e.name === "TypeError" || e.name === "SyntaxError") break;
+        item.tries = (item.tries || 0) + 1;
+        item.error = e.message;
+        if (item.tries < 5) { store.set("queue", [item, ...queue().slice(1)]); break; }
+        // Tras 5 rechazos se aparta para no bloquear a los demás.
+        store.set("errors", [...store.get("errors", []), item]);
+      }
+      store.set("queue", queue().filter((x) => x.key !== item.key));
+    }
+  })().finally(() => { sending = null; });
+  return sending;
+}
+
+function status() {
+  if (!session()) return;
+  const n = queue().length;
+  const failed = [...(data?.failed || [])];
+  const pending = n ? `${n} ${n === 1 ? "cambio pendiente" : "cambios pendientes"}` : "";
+  say(!navigator.onLine ? ["Sin conexión", pending].filter(Boolean).join(" · ")
+    : pending || (failed.length ? "Sin leer: " + failed.join(", ") : "Al día"));
+}
+
+// Funciones que usarán las pantallas. Las fechas van como en Google (el fin de "todo el día" es el día siguiente).
+const saveEvent = (ev) => enqueue("saveEvent", { event: { ...ev, id: ev.id || newId() }, isNew: !ev.id });
+const deleteEvent = (id) => enqueue("deleteEvent", { id });
+const saveRow = (tabla, row) => enqueue("sync", { ops: [{ tabla, row: { ...row, id: row.id || newId(), actualizado_en: new Date().toISOString() } }] });
+// En Articulos se borra con saveRow("Articulos", { id, borrado: true }).
+const deleteRow = (tabla, id) => enqueue("sync", { ops: [{ tabla, borrar: id }] });
 
 const visible = () => {
   const hidden = store.get("hidden", []);
@@ -117,15 +191,19 @@ async function load() {
   if (!session() || loading) return;
   loading = true;
   say(data ? "Actualizando…" : "Cargando calendarios…");
+  let error = "";
+  await flush();
   try {
     data = await api("events", { from: monday(today()), to: addDays(today(), 60) });
-    store.set("events", data);
-    say(data.failed.length ? "Sin leer: " + data.failed.join(", ") : "");
+    compra = await api("compra");
   } catch (e) {
-    say(!session() ? e.message : navigator.onLine && e.name !== "TypeError" ? e.message : "Sin conexión: se muestran los últimos datos guardados.");
+    error = !session() ? e.message : navigator.onLine && e.name !== "TypeError" ? e.message : "";
   }
+  queue().forEach(apply); // lo pendiente sigue visible aunque el servidor aún no lo tenga
+  saveCopy();
   loading = false;
   render();
+  if (error) say(error); else status();
 }
 
 $("login").onclick = () => {
@@ -149,6 +227,8 @@ $("login").onclick = () => {
 };
 
 $("logout").onclick = async () => {
+  if (queue().length && !confirm("Hay cambios sin enviar y se perderán. ¿Cerrar sesión?")) return;
+  localStorage.removeItem("m43-queue");
   try { await api("logout"); } catch { /* se cierra igualmente */ }
   forget();
   say("");
@@ -159,6 +239,7 @@ $("back").onclick = () => { location.hash = ""; };
 $("refresh").onclick = load;
 window.addEventListener("hashchange", () => { render(); if (!location.hash) selected = today(); });
 window.addEventListener("online", load);
+window.addEventListener("offline", status);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
 load();
