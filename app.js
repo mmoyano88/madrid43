@@ -49,7 +49,7 @@ const queue = () => store.get("queue", []);
 const newId = () => crypto.randomUUID().replace(/-/g, "");
 
 // El menú no tiene id: se identifica por semana y día, o por fecha.
-const KEYS = { Menu: (x) => `${x.semana}|${x.dia}`, MenuCambios: (x) => x.fecha };
+const KEYS = { Menu: (x) => `${x.semana}|${x.dia}`, MenuCambios: (x) => x.fecha, Ajustes: (x) => x.clave };
 const keyOf = (tabla, x) => (KEYS[tabla] ? KEYS[tabla](x) : x.id);
 
 // Aplica un cambio pendiente sobre la copia del móvil.
@@ -164,6 +164,8 @@ function renderHome() {
     b.onclick = () => { selected = d; location.hash = "agenda"; };
     return b;
   }));
+  const m = menuDe(now);
+  $("menu").textContent = [m.comida && "Comida: " + m.comida, m.cena && "Cena: " + m.cena].filter(Boolean).join(" · ") || "Sin menú para hoy.";
   const time = new Date().toLocaleTimeString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 5);
   const next = visible().filter((e) => lastDay(e) > now || (lastDay(e) === now && (e.allDay || e.end.slice(11, 16) > time || e.end.slice(0, 10) > now))).slice(0, 5);
   $("next").replaceChildren(...next.map((e) => {
