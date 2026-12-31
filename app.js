@@ -48,6 +48,10 @@ function forget() {
 const queue = () => store.get("queue", []);
 const newId = () => crypto.randomUUID().replace(/-/g, "");
 
+// El menú no tiene id: se identifica por semana y día, o por fecha.
+const KEYS = { Menu: (x) => `${x.semana}|${x.dia}`, MenuCambios: (x) => x.fecha };
+const keyOf = (tabla, x) => (KEYS[tabla] ? KEYS[tabla](x) : x.id);
+
 // Aplica un cambio pendiente sobre la copia del móvil.
 function apply({ action, body }) {
   if (data && action === "saveEvent") {
@@ -57,9 +61,10 @@ function apply({ action, body }) {
   if (data && action === "deleteEvent") data.events = data.events.filter((e) => e.id !== body.id);
   if (compra && action === "sync") {
     for (const { tabla, row, borrar } of body.ops) {
-      const id = borrar || row.id;
-      const old = compra[tabla].find((x) => x.id === id);
-      compra[tabla] = compra[tabla].filter((x) => x.id !== id);
+      const id = borrar || keyOf(tabla, row);
+      const rows = compra[tabla] ?? [];
+      const old = rows.find((x) => keyOf(tabla, x) === id);
+      compra[tabla] = rows.filter((x) => keyOf(tabla, x) !== id);
       if (row && !row.borrado) compra[tabla].push({ ...old, ...row });
     }
   }
@@ -113,7 +118,14 @@ function status() {
 // Funciones que usarán las pantallas. Las fechas van como en Google (el fin de "todo el día" es el día siguiente).
 const saveEvent = (ev) => enqueue("saveEvent", { event: { ...ev, id: ev.id || newId() }, isNew: !ev.id });
 const deleteEvent = (id) => enqueue("deleteEvent", { id });
-const saveRow = (tabla, row) => enqueue("sync", { ops: [{ tabla, row: { ...row, id: row.id || newId(), actualizado_en: new Date().toISOString() } }] });
+function saveRow(tabla, row) {
+  const now = new Date().toISOString();
+  const full = { ...row };
+  if (!KEYS[tabla]) full.id ||= newId();
+  if (tabla === "Notas") { full.actualizada_en = now; if (!row.id) full.creada_en = now; }
+  else full.actualizado_en = now;
+  enqueue("sync", { ops: [{ tabla, row: full }] });
+}
 // En Articulos se borra con saveRow("Articulos", { id, borrado: true }).
 const deleteRow = (tabla, id) => enqueue("sync", { ops: [{ tabla, borrar: id }] });
 
