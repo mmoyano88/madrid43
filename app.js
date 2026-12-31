@@ -115,6 +115,18 @@ function status() {
     : pending || (failed.length ? "Sin leer: " + failed.join(", ") : "Al día"));
 }
 
+// Cuentas y Documentos: piden PIN, necesitan conexión y no se guardan en el móvil.
+let pinToken = null;
+async function unlock(pin, nuevo) {
+  const r = await api("pin", { pin, nuevo });
+  pinToken = r.token ?? null;
+  return r;
+}
+const secure = (action, body = {}) => api(action, { ...body, pinToken });
+const lock = () => { pinToken = null; };
+window.addEventListener("hashchange", lock);
+document.addEventListener("visibilitychange", () => { if (document.hidden) lock(); });
+
 // Funciones que usarán las pantallas. Las fechas van como en Google (el fin de "todo el día" es el día siguiente).
 const saveEvent = (ev) => enqueue("saveEvent", { event: { ...ev, id: ev.id || newId() }, isNew: !ev.id });
 const deleteEvent = (id) => enqueue("deleteEvent", { id });
