@@ -31,7 +31,8 @@ function alternar(id) {
 // Si ya existe se reactiva; si no, se crea en "Otros".
 // Devuelve el id si es un producto nuevo que ha ido a "Otros".
 function anadir(nombre, lista = "compra") {
-  const a = articulos(lista).find((x) => limpio(x.nombre) === limpio(nombre));
+  const raiz = (t) => limpio(t).split(" ").map((p) => p.replace(/(es|s)$/, "")).join(" ");
+  const a = articulos(lista).find((x) => raiz(x.nombre) === raiz(nombre));
   if (a) { if (!a.pendiente) alternar(a.id); return; }
   const igual = tabla("Articulos").find((x) => !x.borrado && limpio(x.nombre) === limpio(nombre));
   const id = newId();

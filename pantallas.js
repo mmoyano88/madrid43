@@ -26,6 +26,7 @@ function formulario(titulo, campos, guardar, borrar) {
     if (typeof error === "string" && error) return alert(error);
     cerrar();
   };
+  d.addEventListener("cancel", cerrar);
   d.append(f); document.body.append(d); d.showModal();
 }
 
@@ -92,27 +93,35 @@ function aviso(texto, deshacer, accion = "Deshacer") {
 }
 function editarArticulo(a) {
   formulario("Artículo", [["nombre", "Nombre", "text", a.nombre], ["nota", "Cantidad o nota", "text", a.nota],
-    ["categoriaId", "Categoría", tabla("Categorias").map((c) => [c.id, c.nombre]), a.categoriaId]],
+    ["categoriaId", "Categoría", tabla("Categorias").map((c) => [c.id, c.nombre]), a.categoriaId], ["listaId", "Lista", tabla("Listas").map((l) => [l.id, l.nombre]), a.listaId]],
     (r) => saveRow("Articulos", { id: a.id, ...r }), () => saveRow("Articulos", { id: a.id, borrado: true }));
 }
-function ficha(a) {
+function ficha(a, catalogo) {
   const b = btn("", () => {
+    if (editando) return editarArticulo(a);
+    // Desde el catálogo, quitar no cuenta como compra.
+    if (catalogo === true && a.pendiente) return saveRow("Articulos", { id: a.id, pendiente: false });
     const deshacer = alternar(a.id);
-    if (a.pendiente) aviso(a.nombre + " comprado", deshacer);
+    aviso(a.nombre + (a.pendiente ? " comprado" : " apuntado"), deshacer);
   }, "ficha" + (a.pendiente ? " on" : ""));
   b.append(h("b", {}, a.nombre), h("small", {}, a.nota || ""));
-  b.oncontextmenu = (e) => { e.preventDefault(); editarArticulo(a); }; // pulsación larga
+  b.oncontextmenu = (e) => { e.preventDefault(); editarArticulo(a); };
   return b;
 }
 function pasillo(c, items) {
   return h("div", { className: "pasillo" }, h("img", { src: ICONOS[c.id] || ICONOS.otros, alt: "" }),
-    h("h2", {}, c.nombre), h("div", { className: "fichas" }, items.map(ficha)));
+    h("h2", {}, c.nombre), h("div", { className: "fichas" }, items.map((a) => ficha(a))));
 }
-let listaActual = "compra", semanaVista = null;
+let listaActual = "compra", semanaVista = null, editando = false;
+function editarCategoria(c = {}) {
+  formulario("Categoría", [["nombre", "Nombre", "text", c.nombre], ["orden", "Posición en la tienda", "number", c.orden ?? tabla("Categorias").length + 1]],
+    (v) => v.nombre && saveRow("Categorias", { ...c, ...v, orden: Number(v.orden) || 99 }),
+    c.id && c.id !== "otros" && (() => { tabla("Articulos").filter((a) => a.categoriaId === c.id).forEach((a) => saveRow("Articulos", { id: a.id, categoriaId: "otros" })); deleteRow("Categorias", c.id); }));
+}
 function editarLista(l = {}) {
   formulario(l.id ? "Lista" : "Nueva lista", [["nombre", "Nombre", "text", l.nombre]],
     (v) => { if (!v.nombre) return; const id = l.id || newId(); listaActual = id; saveRow("Listas", { id, nombre: v.nombre, orden: l.orden ?? tabla("Listas").length + 1 }); },
-    l.id && l.id !== "compra" && (() => { listaActual = "compra"; deleteRow("Listas", l.id); }));
+    l.id && l.id !== "compra" && (() => { listaActual = "compra"; articulos(l.id).forEach((a) => saveRow("Articulos", { id: a.id, borrado: true })); deleteRow("Listas", l.id); }));
 }
 function chips(items, activo, elegir, mantener) {
   return h("div", { className: "fila" }, items.map(([id, texto]) => {
@@ -141,10 +150,12 @@ function pantallaCompra() {
       chips(listas.map((l) => [l.id, l.nombre]), listaActual, (id) => { listaActual = id; render(); }, (id) => editarLista(listas.find((l) => l.id === id))),
       btn("+ Lista", () => editarLista())), form, sugerencias,
     ...(lista.length ? lista.map((c) => pasillo(c, c.items)) : [suave("No hay nada pendiente.")]),
-    usados.length && card("Recientes", h("div", { className: "fichas" }, usados.map(ficha))),
+    usados.length && card("Recientes", h("div", { className: "fichas" }, usados.map((a) => ficha(a)))),
+    h("div", { className: "fila" }, btn(editando ? "✓ Terminar de editar" : "✎ Editar productos", () => { editando = !editando; render(); }, editando ? "on" : ""), editando && btn("+ Categoría", () => editarCategoria())),
     card("Catálogo", [...tabla("Categorias")].sort(porOrden).map((c) => {
       const d = h("details", {}, h("summary", {}, c.nombre),
-        h("div", { className: "fichas" }, todos.filter((a) => a.categoriaId === c.id).map(ficha)));
+        editando && btn("Editar categoría", () => editarCategoria(c)),
+        h("div", { className: "fichas" }, todos.filter((a) => a.categoriaId === c.id).map((a) => ficha(a, true))));
       d.open = store.get("abierta", "") === c.id;
       d.querySelector("summary").onclick = () => store.set("abierta", d.open ? "" : c.id);
       return d;
@@ -153,17 +164,30 @@ function pantallaCompra() {
 }
 
 // ---------- Menú y recetas ----------
+function opcionesReceta() { return [["", "—"], ...tabla("Recetas").map((r) => [r.nombre, r.nombre])]; }
 function editarDia(fecha) {
-  const m = menuDe(fecha);
-  formulario(fmt(fecha, { weekday: "long", day: "numeric" }), [["comida", "Comida", "text", m.comida],
-    ["cena", "Cena", "text", m.cena], ["solo", "Cambiar solo este día", "checkbox"]], ({ solo, ...r }) => {
-    if (solo) saveRow("MenuCambios", { fecha, ...r });
-    else saveRow("Menu", { semana: semanaDe(fecha) || 1, dia: ((new Date(fecha).getUTCDay() + 6) % 7) + 1, ...r });
-  });
+  const m = menuDe(fecha), cambio = tabla("MenuCambios").find((x) => x.fecha === fecha && (x.comida || x.cena));
+  formulario(fmt(fecha, { weekday: "long", day: "numeric" }), [["comida", "Comida", "text", m.comida], ["r1", "…o una receta", opcionesReceta()],
+    ["cena", "Cena", "text", m.cena], ["r2", "…o una receta", opcionesReceta()],
+    ["donde", "Guardar en", [["dia", "Solo este día"], ["plantilla", "Todas las semanas iguales"]], cambio ? "dia" : "plantilla"]], (v) => {
+    const r = { comida: v.r1 || v.comida, cena: v.r2 || v.cena };
+    if (v.donde === "dia") return void saveRow("MenuCambios", { fecha, ...r });
+    saveRow("Menu", { semana: semanaDe(fecha) || 1, dia: ((new Date(fecha).getUTCDay() + 6) % 7) + 1, ...r });
+    if (cambio) deleteRow("MenuCambios", fecha);
+  }, cambio && (() => deleteRow("MenuCambios", fecha)));
 }
 function editarReceta(r = {}) {
-  formulario("Receta", [["nombre", "Nombre", "text", r.nombre], ["ingredientes", "Ingredientes (separados por comas)", "area", r.ingredientes]],
-    (v) => v.nombre && saveRow("Recetas", { ...r, ...v, activo: true }));
+  formulario("Receta", [["nombre", "Nombre", "text", r.nombre], ["ingredientes", "Ingredientes (separados por comas)", "area", r.ingredientes],
+    ["tipo", "Tipo", [["", "Comida o cena"], ["comida", "Comida"], ["cena", "Cena"]], r.tipo], ["etiquetas", "Etiquetas", "text", r.etiquetas], ["notas", "Preparación o notas", "area", r.notas]],
+    (v) => v.nombre && saveRow("Recetas", { ...r, ...v, activo: true }), r.id && (() => deleteRow("Recetas", r.id)));
+}
+function aLaCompra() {
+  formulario("Ingredientes a la compra", [["dias", "¿Para cuándo?", [["1", "Hoy y mañana"], ["2", "3 días"], ["6", "7 días"], ["13", "2 semanas"]], "6"]], ({ dias }) => {
+    const nuevos = ingredientes(today(), addDays(today(), Number(dias))).filter((i) => !i.yaPendiente);
+    if (!nuevos.length) return "No hay ingredientes nuevos. Revisa que los platos coincidan con tus recetas.";
+    setTimeout(() => formulario("Desmarca lo que ya tengas", nuevos.map((i, n) => [String(n), i.nombre, "checkbox", true]),
+      (v) => anadirIngredientes(nuevos.filter((_, n) => v[n]))));
+  });
 }
 function editarPlantilla(semana, dia, m) {
   formulario(`Semana ${semana} · ${DIAS[dia - 1]}`, [["comida", "Comida", "text", m?.comida], ["cena", "Cena", "text", m?.cena]],
@@ -175,6 +199,7 @@ function plantillas() {
   if (!semanas.includes(semanaVista)) semanaVista = semanas[0] ?? null;
   const filas = tabla("Menu").filter((m) => Number(m.semana) === semanaVista);
   return card("Semanas que se repiten",
+    suave("Esta semana toca la " + (semanaDe(today()) ?? "—") + "."),
     chips(semanas.map((s) => [s, "Semana " + s]), semanaVista, (s) => { semanaVista = s; render(); }),
     semanaVista && DIAS.map((nombre, i) => {
       const m = filas.find((x) => Number(x.dia) === i + 1);
@@ -193,11 +218,7 @@ function pantallaMenu() {
     c.onclick = () => editarDia(d);
     return c;
   }),
-  btn("Ingredientes de la semana a la compra", () => {
-    const nuevos = ingredientes(today(), addDays(lunes, 6)).filter((i) => !i.yaPendiente);
-    if (nuevos.length && confirm("Añadir: " + nuevos.map((i) => i.nombre).join(", "))) anadirIngredientes(nuevos);
-    else if (!nuevos.length) say("No hay ingredientes nuevos.");
-  }, "primary"),
+  btn("Ingredientes a la compra", aLaCompra, "primary"),
   plantillas(),
   card("Recetas", tabla("Recetas").map((r) => btn(r.nombre, () => editarReceta(r))), btn("+ Receta", () => editarReceta(), "primary"))];
 }
@@ -361,7 +382,8 @@ function editarDinero(tablaNombre, x = {}) {
   const cuenta = tablaNombre === "Cuentas", campo = cuenta ? "saldo" : "cantidad";
   formulario(cuenta ? "Cuenta" : "Apartado", [["nombre", "Nombre", "text", x.nombre],
     cuenta && ["tipo", "Tipo", [["corriente", "Corriente"], ["ahorro", "Ahorro"], ["efectivo", "Efectivo"]], x.tipo || "corriente"],
-    [campo, "Importe (€)", "text", x[campo]]].filter(Boolean),
+    [campo, "Importe (€)", "text", x[campo]],
+    !cuenta && ["objetivo", "Objetivo (€, opcional)", "text", x.objetivo], !cuenta && ["fecha_objetivo", "Fecha objetivo", "date", x.fecha_objetivo], !cuenta && ["origen", "Dónde está el dinero", "text", x.origen]].filter(Boolean),
     (v) => {
       const n = importe(v[campo]);
       if (!v.nombre || !Number.isFinite(n)) return alert("Revisa el nombre y el importe.");
@@ -370,40 +392,80 @@ function editarDinero(tablaNombre, x = {}) {
     x.id && (() => guardarDinero({ tabla: tablaNombre, borrar: x.id })));
 }
 const guardarDinero = (op) => intentar(async () => { privado.cuentas = await secure("saveCuentas", { ops: [op] }); });
+function actualizarSaldos(cuentas) {
+  formulario("Actualizar saldos", cuentas.map((c) => [c.id, c.nombre, "text", String(c.saldo).replace(".", ",")]), (v) => {
+    if (cuentas.some((c) => !Number.isFinite(importe(v[c.id])))) return "Revisa los importes.";
+    const ahora = new Date().toISOString();
+    intentar(async () => { privado.cuentas = await secure("saveCuentas", { ops: cuentas.map((c) => ({ tabla: "Cuentas", row: { id: c.id, saldo: String(importe(v[c.id])), actualizado_en: ahora } })) }); });
+  });
+}
 function pantallaCuentas() {
   const d = privado.cuentas;
   if (!d) { cargar("cuentas"); return [suave("Cargando…")]; }
   if (d.error) return fallo("cuentas", d.error);
   const num = (v) => importe(v) || 0;
   const euros = (n) => n.toLocaleString("es-ES", { style: "currency", currency: "EUR" });
-  const total = d.Cuentas.reduce((t, c) => t + num(c.saldo), 0), reservado = d.Apartados.reduce((t, a) => t + num(a.cantidad), 0);
-  const bloque = (titulo, nombre, campo) => card(titulo,
-    d[nombre].map((x) => btn(`${x.nombre}: ${euros(num(x[campo]))}`, () => editarDinero(nombre, x))),
-    btn("+ Añadir", () => editarDinero(nombre), "primary"));
-  return [card("Disponible", h("h1", {}, euros(total - reservado)), suave(`Total ${euros(total)} · Reservado ${euros(reservado)}`)),
-    bloque("Cuentas", "Cuentas", "saldo"), bloque("Apartados", "Apartados", "cantidad"),
-    d.historial?.length && card("Evolución", [...d.historial].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 12)
-      .map((f) => h("p", {}, `${fmt(f.fecha, { day: "numeric", month: "short", year: "numeric" })}: ${euros(num(f.total))} · disponible ${euros(num(f.disponible))}`)))];
+  const suma = (l, campo, f = () => true) => l.filter(f).reduce((t, x) => t + num(x[campo]), 0);
+  const total = suma(d.Cuentas, "saldo"), reservado = suma(d.Apartados, "cantidad"), ahorro = suma(d.Cuentas, "saldo", (c) => c.tipo === "ahorro");
+  const fecha = d.Cuentas.map((c) => c.actualizado_en).filter(Boolean).sort().at(-1);
+  const historial = [...(d.historial || [])].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 12);
+  const tope = Math.max(1, ...historial.map((f) => num(f.total)));
+  return [card("Disponible", h("h1", {}, euros(total - reservado)), suave(`Total ${euros(total)} · Reservado ${euros(reservado)}`),
+      suave(`Liquidez ${euros(total - ahorro)} · Ahorro ${euros(ahorro)} · Ahorro libre ${euros(ahorro - reservado)}`),
+      fecha && suave("Actualizado el " + new Date(fecha).toLocaleDateString("es-ES")),
+      d.Cuentas.length && btn("Actualizar saldos", () => actualizarSaldos(d.Cuentas), "primary")),
+    card("Cuentas", d.Cuentas.map((c) => btn(`${c.nombre}: ${euros(num(c.saldo))}`, () => editarDinero("Cuentas", c), "casilla")), btn("+ Cuenta", () => editarDinero("Cuentas"))),
+    card("Apartados y huchas", d.Apartados.map((a) => [btn(`${a.nombre}: ${euros(num(a.cantidad))}${num(a.objetivo) ? " de " + euros(num(a.objetivo)) : ""}${a.fecha_objetivo ? " · " + a.fecha_objetivo.split("-").reverse().join("/") : ""}${a.origen ? " · " + a.origen : ""}`, () => editarDinero("Apartados", a), "casilla"),
+      num(a.objetivo) > 0 && h("progress", { max: num(a.objetivo), value: num(a.cantidad) })]), btn("+ Apartado", () => editarDinero("Apartados"))),
+    historial.length && card("Evolución", historial.map((f) => [suave(`${fmt(f.fecha, { day: "numeric", month: "short", year: "numeric" })}: ${euros(num(f.total))}`), h("progress", { max: tope, value: Math.max(0, num(f.total)) })]))];
 }
-function subir(folderId, file) {
-  if (file.size > 8e6) return say("Máximo 8 MB por archivo.");
+const refrescarDocs = (accion, datos) => intentar(async () => { await secure(accion, datos); delete privado.docs; });
+async function reducir(file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1e6) return file;
+  const img = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(img.width, img.height));
+  const c = h("canvas", { width: img.width * k, height: img.height * k });
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+  return new File([blob], file.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" });
+}
+async function subir(folderId, original) {
+  if (!original) return;
+  const file = await reducir(original);
+  if (file.size > 8e6) return alert("Pesa más de 8 MB. Súbelo desde Drive.");
   const r = new FileReader();
-  r.onload = () => intentar(async () => {
-    say("Subiendo…");
-    await secure("upload", { folderId, name: file.name, mime: file.type, data: r.result.split(",")[1] });
-    delete privado.docs;
-  });
+  r.onload = () => { say("Subiendo…"); refrescarDocs("upload", { folderId, name: file.name, mime: file.type, data: r.result.split(",")[1] }); };
   r.readAsDataURL(file);
+}
+function verImagen(f) {
+  intentar(async () => {
+    say("Abriendo…");
+    const x = await secure("getFile", { id: f.id });
+    const d = h("dialog", { className: "nota" });
+    const cerrar = () => { d.close(); d.remove(); };
+    d.addEventListener("cancel", cerrar);
+    d.append(btn("✕ Cerrar", cerrar), h("img", { src: `data:${x.mime};base64,${x.data}`, alt: x.name, className: "visor" }));
+    document.body.append(d); d.showModal();
+  });
+}
+function editarArchivo(f, carpeta) {
+  formulario("Archivo", [["name", "Nombre", "text", f.name], ["folderId", "Carpeta", privado.docs.map((c) => [c.id, c.name]), carpeta.id]],
+    (v) => { refrescarDocs("editFile", { id: f.id, name: v.name, folderId: v.folderId === carpeta.id ? "" : v.folderId }); },
+    () => refrescarDocs("deleteFile", { id: f.id }));
+}
+function editarCarpeta(c) {
+  formulario("Carpeta", [["name", "Nombre", "text", c.name]], (v) => { refrescarDocs("editFolder", { id: c.id, name: v.name }); },
+    () => refrescarDocs("editFolder", { id: c.id, borrar: true }));
 }
 function pantallaDocs() {
   const d = privado.docs;
   if (!d) { cargar("docs"); return [suave("Cargando…")]; }
   if (d.error) return fallo("docs", d.error);
-  return [btn("+ Carpeta", () => { const name = prompt("Nombre de la carpeta"); if (name) intentar(async () => { await secure("newFolder", { name }); delete privado.docs; }); }, "primary"),
+  return [btn("+ Carpeta", () => { const name = prompt("Nombre de la carpeta"); if (name) refrescarDocs("newFolder", { name }); }, "primary"),
     ...d.map((c) => card(c.name, c.files.map((f) => h("div", { className: "fila" },
-      h("a", { href: `https://drive.google.com/file/d/${f.id}/view`, target: "_blank", rel: "noopener" }, f.name),
-      btn("✕", () => confirm("¿Borrar " + f.name + "?") && intentar(async () => { await secure("deleteFile", { id: f.id }); delete privado.docs; })))),
-      h("input", { type: "file", onclick: () => (eligiendo = true), onchange: (e) => { eligiendo = false; subir(c.id, e.target.files[0]); } })))];
+      f.mime.startsWith("image/") ? btn(f.name, () => verImagen(f), "casilla") : h("a", { href: `https://drive.google.com/file/d/${f.id}/view`, target: "_blank", rel: "noopener" }, f.name),
+      btn("✎", () => editarArchivo(f, c)))),
+      h("input", { type: "file", onchange: (e) => subir(c.id, e.target.files[0]) }),
+      btn("Editar carpeta", () => editarCarpeta(c))))];
 }
 
 function pintarModulo(mod) {
@@ -425,7 +487,7 @@ function pantallaBuscar() {
     const r = buscar(consulta);
     const bloque = (t, items) => items.length && card(t, items);
     res.replaceChildren(...[
-      bloque("Compra", r.compra.map(ficha)),
+      bloque("Compra", r.compra.map((a) => ficha(a))),
       bloque("Agenda", r.agenda.map((e) => editable(row(e, e.start.slice(0, 10)), e))),
       bloque("Recetas", r.recetas.map((x) => btn(x.nombre, () => editarReceta(x)))),
       bloque("Notas", r.notas.map((n) => btn(n.titulo || "Sin título", () => editarNota(n)))),
@@ -438,7 +500,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 13;
+const VERSION = 14;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");

@@ -64,3 +64,7 @@ dialog.nota > * { margin-bottom: 10px; }
 .editor div[data-t="x"] { color: #777; }
 dialog.nota label { flex-direction: row; align-items: center; }
 .barra button { border: 1px solid #ddd; }
+
+#msg:not(:empty) { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: #f2f2f2; padding: 6px 0; }
+progress { width: 100%; accent-color: var(--acento, #1f6f5c); }
+.visor { width: 100%; margin-top: 10px; }

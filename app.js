@@ -164,26 +164,29 @@ function row(e, day) {
   return el("div", { className: "row" }, dot, text, el("b", {}, time));
 }
 
+let diaInicio = "";
 function renderHome() {
-  const now = today();
+  const now = today(), sel = diaInicio || now;
   $("week").replaceChildren(...[0, 1, 2, 3, 4, 5, 6].map((i) => {
     const d = addDays(monday(now), i);
-    const b = el("button", { className: d === now ? "on" : "" }, el("small", {}, "LMXJVSD"[i]), el("b", {}, String(Number(d.slice(8)))));
-    b.onclick = () => { selected = d; location.hash = "agenda"; };
+    const b = el("button", { className: d === sel ? "on" : "" }, el("small", {}, "LMXJVSD"[i]), el("b", {}, String(Number(d.slice(8)))));
+    b.onclick = () => { if (d === sel) { selected = d; location.hash = "agenda"; } else { diaInicio = d; render(); } };
     return b;
   }));
-  const m = menuDe(now);
+  const m = menuDe(sel);
   $("menu").textContent = [m.comida && "Comida: " + m.comida, m.cena && "Cena: " + m.cena].filter(Boolean).join(" · ") || "Sin menú para hoy.";
   const time = new Date().toLocaleTimeString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 5);
   const fam = data?.calendars.find((c) => c.familia)?.id;
   const next = [...(data?.events || [])].sort((a, b) => a.start.localeCompare(b.start)).filter((e) => e.cal === fam).filter((e) => lastDay(e) > now || (lastDay(e) === now && (e.allDay || e.end.slice(11, 16) > time || e.end.slice(0, 10) > now))).slice(0, 5);
-  $("next").replaceChildren(...next.map((e) => {
+  // Con otro día elegido, se ven los eventos de ese día.
+  const lista = sel === now ? next : (data?.events || []).filter((e) => e.cal === fam && e.start.slice(0, 10) <= sel && lastDay(e) >= sel);
+  $("next").replaceChildren(...lista.map((e) => {
     const day = e.start.slice(0, 10) < now ? now : e.start.slice(0, 10);
     const r = row(e, day);
     r.lastChild.textContent = `${day === now ? "Hoy" : fmt(day, { weekday: "short", day: "numeric" })} ${e.allDay ? "" : r.lastChild.textContent}`;
     return r;
   }));
-  if (!next.length) $("next").append(el("p", { className: "soft" }, data ? "No hay eventos próximos en Familia." : "Cargando…"));
+  if (!lista.length) $("next").append(el("p", { className: "soft" }, data ? sel === now ? "No hay eventos próximos en Familia." : "Sin eventos en Familia ese día." : "Cargando…"));
 }
 
 function renderAgenda() {
@@ -206,7 +209,7 @@ function renderAgenda() {
     if (!list.length && d !== selected) continue;
     cards.push(el("div", { className: "card" + (d === today() ? " today" : "") },
       el("h2", {}, fmt(d, { weekday: "long", day: "numeric", month: "long" })),
-      ...(list.length ? list.map((e) => editable(row(e, d), e)) : [el("p", { className: "soft" }, "Sin eventos.")])));
+      ...(list.length ? [...list].sort((a, b) => b.allDay - a.allDay).map((e) => editable(row(e, d), e)) : [el("p", { className: "soft" }, "Sin eventos.")])));
   }
   $("days").replaceChildren(...cards);
 }
@@ -244,8 +247,12 @@ async function load() {
   let error = "";
   await flush();
   try {
-    data = await api("events", rango());
-    compra = await api("compra");
+    // Si falla el calendario, lo demás se actualiza igualmente.
+    const [ev, hojas] = await Promise.allSettled([api("events", rango()), api("compra")]);
+    if (ev.status === "fulfilled") data = ev.value;
+    if (hojas.status === "fulfilled") compra = hojas.value;
+    const mal = [ev, hojas].find((x) => x.status === "rejected");
+    if (mal) throw mal.reason;
   } catch (e) {
     error = !session() ? e.message : navigator.onLine && e.name !== "TypeError" ? e.message : "";
   }
@@ -286,7 +293,11 @@ $("logout").onclick = async () => {
   render();
 };
 
-$("back").onclick = () => { location.hash = ""; };
+$("back").onclick = () => (navegado ? history.back() : (location.hash = ""));
+let navegado = false;
+window.addEventListener("hashchange", () => { navegado = !!location.hash; document.querySelectorAll("dialog").forEach((d) => d.dispatchEvent(new Event("cancel", { cancelable: true }))); });
+// Trae los cambios del otro móvil mientras no se está escribiendo.
+setInterval(() => { if (!document.hidden && !document.querySelector("dialog") && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) load(); }, 60000);
 $("refresh").onclick = load;
 window.addEventListener("hashchange", () => { render(); if (!location.hash) selected = today(); });
 window.addEventListener("online", load);
