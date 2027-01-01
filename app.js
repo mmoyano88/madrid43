@@ -96,9 +96,10 @@ function flush() {
         if (!session() || e.name === "TypeError" || e.name === "SyntaxError") break;
         item.tries = (item.tries || 0) + 1;
         item.error = e.message;
-        if (item.tries < 5) { store.set("queue", [item, ...queue().slice(1)]); break; }
+        if (item.tries < 3) { store.set("queue", [item, ...queue().slice(1)]); break; }
         // Tras 5 rechazos se aparta para no bloquear a los demás.
         store.set("errors", [...store.get("errors", []), item]);
+        alert(`No se ha podido guardar un cambio: ${item.error}`);
       }
       store.set("queue", queue().filter((x) => x.key !== item.key));
     }
@@ -116,16 +117,23 @@ function status() {
 }
 
 // Cuentas y Documentos: piden PIN, necesitan conexión y no se guardan en el móvil.
-let pinToken = null;
+// El PIN se recuerda mientras la app siga abierta, hasta 30 minutos sin usarlo.
+const PIN_MS = 30 * 60 * 1000;
+let pinToken = sessionStorage.getItem("m43-pin");
+function touchPin() {
+  if (!pinToken) return;
+  sessionStorage.setItem("m43-pin", pinToken);
+  sessionStorage.setItem("m43-pin-hasta", Date.now() + PIN_MS);
+}
+const pinVigente = () => pinToken && Date.now() < Number(sessionStorage.getItem("m43-pin-hasta"));
 async function unlock(pin, nuevo) {
   const r = await api("pin", { pin, nuevo });
   pinToken = r.token ?? null;
+  touchPin();
   return r;
 }
-const secure = (action, body = {}) => api(action, { ...body, pinToken });
-const lock = () => { pinToken = null; };
-window.addEventListener("hashchange", lock);
-document.addEventListener("visibilitychange", () => { if (document.hidden && !eligiendo) lock(); });
+const secure = (action, body = {}) => { touchPin(); return api(action, { ...body, pinToken }); };
+const lock = () => { pinToken = null; sessionStorage.removeItem("m43-pin"); };
 
 // Funciones que usarán las pantallas. Las fechas van como en Google (el fin de "todo el día" es el día siguiente).
 const saveEvent = (ev) => enqueue("saveEvent", { event: { ...ev, id: ev.id || newId() }, isNew: !ev.id });
@@ -149,7 +157,7 @@ const visible = () => {
 function row(e, day) {
   const cal = data.calendars.find((c) => c.id === e.cal);
   const dot = el("i");
-  dot.style.background = cal?.color || "#1f6f5c";
+  dot.style.background = COLORES_EVENTO.find((c) => c[0] && c[0] === e.colorId)?.[2] || cal?.color || "#1f6f5c";
   const time = e.allDay ? "" : e.start.slice(0, 10) === day ? e.start.slice(11, 16) : "sigue";
   const text = el("div", {}, e.title);
   if (e.location) text.append(el("small", {}, e.location));
@@ -168,7 +176,7 @@ function renderHome() {
   $("menu").textContent = [m.comida && "Comida: " + m.comida, m.cena && "Cena: " + m.cena].filter(Boolean).join(" · ") || "Sin menú para hoy.";
   const time = new Date().toLocaleTimeString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 5);
   const fam = data?.calendars.find((c) => c.familia)?.id;
-  const next = visible().filter((e) => e.cal === fam).filter((e) => lastDay(e) > now || (lastDay(e) === now && (e.allDay || e.end.slice(11, 16) > time || e.end.slice(0, 10) > now))).slice(0, 5);
+  const next = [...(data?.events || [])].sort((a, b) => a.start.localeCompare(b.start)).filter((e) => e.cal === fam).filter((e) => lastDay(e) > now || (lastDay(e) === now && (e.allDay || e.end.slice(11, 16) > time || e.end.slice(0, 10) > now))).slice(0, 5);
   $("next").replaceChildren(...next.map((e) => {
     const day = e.start.slice(0, 10) < now ? now : e.start.slice(0, 10);
     const r = row(e, day);
@@ -190,7 +198,10 @@ function renderAgenda() {
   }));
   const events = visible();
   const cards = [];
-  for (let d = selected, end = addDays(today(), 60); d <= end; d = addDays(d, 1)) {
+  const ir = el("input", { type: "date", value: selected });
+  ir.onchange = () => { if (ir.value) { selected = ir.value; load(); } };
+  $("filters").append(el("label", {}, "Ir a ", ir));
+  for (let d = selected, end = rango().to; d <= end; d = addDays(d, 1)) {
     const list = events.filter((e) => e.start.slice(0, 10) <= d && lastDay(e) >= d);
     if (!list.length && d !== selected) continue;
     cards.push(el("div", { className: "card" + (d === today() ? " today" : "") },
@@ -221,6 +232,10 @@ function render() {
 }
 
 let loading = false;
+const rango = () => {
+  const lunes = monday(today()), fin = addDays(today(), 60), otro = addDays(selected, 60);
+  return { from: selected < lunes ? selected : lunes, to: otro > fin ? otro : fin };
+};
 async function load() {
   render();
   if (!session() || loading) return;
@@ -229,7 +244,7 @@ async function load() {
   let error = "";
   await flush();
   try {
-    data = await api("events", { from: monday(today()), to: addDays(today(), 60) });
+    data = await api("events", rango());
     compra = await api("compra");
   } catch (e) {
     error = !session() ? e.message : navigator.onLine && e.name !== "TypeError" ? e.message : "";
@@ -262,6 +277,7 @@ $("login").onclick = () => {
 };
 
 $("logout").onclick = async () => {
+  lock();
   if (queue().length && !confirm("Hay cambios sin enviar y se perderán. ¿Cerrar sesión?")) return;
   localStorage.removeItem("m43-queue");
   try { await api("logout"); } catch { /* se cierra igualmente */ }

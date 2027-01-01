@@ -22,27 +22,61 @@ function formulario(titulo, campos, guardar, borrar) {
   f.onsubmit = (e) => {
     e.preventDefault();
     const r = Object.fromEntries(inputs.map(([k, i]) => [k, i.type === "checkbox" ? i.checked : i.value.trim()]));
-    cerrar(); guardar(r);
+    const error = guardar(r);
+    if (typeof error === "string" && error) return alert(error);
+    cerrar();
   };
   d.append(f); document.body.append(d); d.showModal();
 }
 
 // ---------- Agenda: crear y editar en Familia ----------
+const COLORES_EVENTO = [["", "Color del calendario", ""], ["1", "Lavanda", "#7986cb"], ["2", "Salvia", "#33b679"], ["3", "Uva", "#8e24aa"], ["4", "Flamenco", "#e67c73"], ["5", "Plátano", "#f6bf26"], ["6", "Mandarina", "#f4511e"], ["7", "Pavo real", "#039be5"], ["8", "Grafito", "#616161"], ["9", "Arándano", "#3f51b5"], ["10", "Albahaca", "#0b8043"], ["11", "Tomate", "#d50000"]];
+const REGLAS = { no: "", dia: "FREQ=DAILY", semana: "FREQ=WEEKLY", quincena: "FREQ=WEEKLY;INTERVAL=2", mes: "FREQ=MONTHLY", anio: "FREQ=YEARLY" };
+
 function editarEvento(e) {
+  if (!e?.recurringEventId) return formularioEvento(e);
+  formulario("Evento que se repite", [["alcance", "¿Qué quieres cambiar?", [["uno", "Solo este día"], ["serie", "Toda la serie"]]]], ({ alcance }) => {
+    if (alcance === "uno") return formularioEvento(e, "uno");
+    api("getEvent", { id: e.recurringEventId }).then((m) => formularioEvento(m, "serie"), () => alert("Para cambiar la serie necesitas conexión."));
+  });
+}
+
+function formularioEvento(e, alcance) {
   const dia = e ? e.start.slice(0, 10) : selected;
+  const regla = (e?.recurrence?.find((x) => x.startsWith("RRULE:")) || "").slice(6);
+  const sinFin = regla.split(";").filter((x) => !x.startsWith("UNTIL=") && !x.startsWith("WKST=")).join(";");
+  const repite = Object.keys(REGLAS).find((k) => REGLAS[k] === sinFin) || "otra";
+  const hasta = (regla.match(/UNTIL=(\d{4})(\d\d)(\d\d)/) || []).slice(1).join("-");
+  const r0 = e?.reminders, avisoAntes = !r0 || r0.useDefault ? "def" : !r0.overrides?.length ? "no" : String(r0.overrides[0].minutes);
+  const avisos = [["def", "El habitual"], ["no", "Sin aviso"], ["10", "10 minutos antes"], ["30", "30 minutos antes"], ["60", "1 hora antes"], ["1440", "1 día antes"]];
+  if (!avisos.some((x) => x[0] === avisoAntes)) avisos.push([avisoAntes, avisoAntes + " minutos antes"]);
   formulario(e ? "Editar evento" : "Nuevo evento", [
-    ["title", "Título", "text", e?.title], ["dia", "Día", "date", dia], ["todo", "Todo el día", "checkbox", e?.allDay],
-    ["de", "Desde", "time", e && !e.allDay ? e.start.slice(11, 16) : "10:00"],
-    ["a", "Hasta", "time", e && !e.allDay ? e.end.slice(11, 16) : "11:00"],
-    ["location", "Lugar", "text", e?.location],
-  ], (r) => {
-    if (!r.title || !r.dia) return say("Faltan el título o el día.");
-    // Si no cambia el día de un evento de varios días, se respeta su final.
-    const finDia = e && r.dia === dia ? e.end.slice(0, 10) : null;
-    saveEvent({ id: e?.id, title: r.title, location: r.location, description: e?.description || "", allDay: r.todo,
-      start: r.todo ? r.dia : `${r.dia}T${r.de}:00`,
-      end: r.todo ? (e?.allDay && finDia ? finDia : addDays(r.dia, 1)) : `${finDia && !e.allDay ? finDia : r.dia}T${r.a}:00` });
-  }, e && (() => deleteEvent(e.id)));
+    ["title", "Título", "text", e?.title], ["todo", "Todo el día", "checkbox", e?.allDay],
+    ["dia", "Empieza", "date", dia], ["de", "Hora de inicio", "time", e && !e.allDay ? e.start.slice(11, 16) : "10:00"],
+    ["fin", "Termina", "date", e ? (e.allDay ? lastDay(e) : e.end.slice(0, 10)) : dia], ["a", "Hora de fin", "time", e && !e.allDay ? e.end.slice(11, 16) : "11:00"],
+    ["location", "Lugar", "text", e?.location], ["description", "Descripción", "area", e?.description],
+    alcance !== "uno" && ["repite", "Se repite", [["no", "No"], ["dia", "Cada día"], ["semana", "Cada semana"], ["quincena", "Cada 2 semanas"], ["mes", "Cada mes"], ["anio", "Cada año"], ...(repite === "otra" ? [["otra", "Como está ahora"]] : [])], repite],
+    alcance !== "uno" && ["hasta", "Repetir hasta (opcional)", "date", hasta],
+    ["colorId", "Color", COLORES_EVENTO.map(([v, n]) => [v, n]), e?.colorId || ""],
+    ["aviso", "Aviso", avisos, avisoAntes],
+    ["transparency", "Disponibilidad", [["opaque", "Ocupado"], ["transparent", "Libre"]], e?.transparency || "opaque"],
+    ["visibility", "Visibilidad", [["default", "Predeterminada"], ["public", "Pública"], ["private", "Privada"]], e?.visibility || "default"],
+  ].filter(Boolean), (r) => {
+    const fin = r.todo ? r.fin || r.dia : r.fin || r.dia;
+    const start = r.todo ? r.dia : `${r.dia}T${r.de}:00`, end = r.todo ? addDays(fin, 1) : `${fin}T${r.a}:00`;
+    if (!r.title || !r.dia) return "Faltan el título o el día.";
+    if (fin < r.dia || (!r.todo && `${fin}T${r.a}` <= `${r.dia}T${r.de}`)) return "El fin debe ser posterior al inicio.";
+    const ev = { id: e?.id, title: r.title, location: r.location, description: r.description, allDay: r.todo, start, end,
+      colorId: r.colorId, transparency: r.transparency, visibility: r.visibility,
+      reminders: r.aviso === "def" ? { useDefault: true } : { useDefault: false, overrides: r.aviso === "no" ? [] : [{ method: "popup", minutes: Number(r.aviso) }] } };
+    if (alcance !== "uno" && r.repite !== "otra") {
+      const limite = r.hasta ? ";UNTIL=" + r.hasta.replaceAll("-", "") + (r.todo ? "" : "T235959Z") : "";
+      ev.recurrence = r.repite === "no" ? [] : ["RRULE:" + REGLAS[r.repite] + limite];
+    }
+    saveEvent(ev);
+    selected = r.dia;
+    if (alcance || ev.recurrence?.length) flush().then(load);
+  }, e && (() => { deleteEvent(e.id); if (alcance) flush().then(load); }));
 }
 function editable(fila, e) {
   if (e.cal === data.calendars.find((c) => c.familia)?.id) { fila.onclick = () => editarEvento(e); fila.style.cursor = "pointer"; }
@@ -88,10 +122,14 @@ function chips(items, activo, elegir, mantener) {
   }));
 }
 function pantallaCompra() {
-  const input = h("input", { placeholder: "Añadir producto…", value: borrador, oninput: (e) => (borrador = e.target.value) });
-  input.setAttribute("list", "productos");
-  const form = h("form", { className: "fila" }, input, h("button", { className: "primary" }, "Añadir"),
-    h("datalist", { id: "productos" }, articulos(listaActual).map((a) => h("option", { value: a.nombre }))));
+  const input = h("input", { placeholder: "Añadir producto…", value: borrador, oninput: (e) => { borrador = e.target.value; sugerir(); } });
+  input.autocomplete = "off";
+  const sugerencias = h("div", { className: "fila" });
+  const sugerir = () => sugerencias.replaceChildren(...(borrador.trim()
+    ? articulos(listaActual).filter((a) => !a.pendiente && limpio(a.nombre).includes(limpio(borrador))).slice(0, 6)
+    : []).map((a) => btn(a.nombre, () => { borrador = ""; alternar(a.id); })));
+  sugerir();
+  const form = h("form", { className: "fila" }, input, h("button", { className: "primary" }, "Añadir"));
   form.onsubmit = (e) => { e.preventDefault(); const n = input.value.trim(); borrador = "";
     const nuevo = n && anadir(n, listaActual);
     if (nuevo) aviso(n + " está en Otros", () => editarArticulo(tabla("Articulos").find((a) => a.id === nuevo)), "Cambiar");
@@ -101,7 +139,7 @@ function pantallaCompra() {
   const listas = [...tabla("Listas")].sort(porOrden);
   return [h("div", { className: "fila" },
       chips(listas.map((l) => [l.id, l.nombre]), listaActual, (id) => { listaActual = id; render(); }, (id) => editarLista(listas.find((l) => l.id === id))),
-      btn("+ Lista", () => editarLista())), form,
+      btn("+ Lista", () => editarLista())), form, sugerencias,
     ...(lista.length ? lista.map((c) => pasillo(c, c.items)) : [suave("No hay nada pendiente.")]),
     usados.length && card("Recientes", h("div", { className: "fichas" }, usados.map(ficha))),
     card("Catálogo", [...tabla("Categorias")].sort(porOrden).map((c) => {
@@ -198,20 +236,43 @@ function pedirPin() {
   };
   return [form];
 }
-const cargar = (accion) => intentar(async () => { privado[accion] = await secure(accion); });
+const enCurso = {};
+async function cargar(accion) {
+  if (enCurso[accion]) return;
+  enCurso[accion] = true;
+  try { privado[accion] = await secure(accion); }
+  catch (e) {
+    if (e.message === "Escribe el PIN.") lock();
+    else privado[accion] = { error: navigator.onLine ? e.message : "Necesitas conexión." };
+  }
+  enCurso[accion] = false;
+  render();
+}
+const fallo = (accion, texto) => [card("No se ha podido cargar", suave(texto), btn("Reintentar", () => { delete privado[accion]; render(); }, "primary"))];
+function importe(v) {
+  let s = String(v ?? "").replace(/[€\s]/g, "");
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  return s === "" ? NaN : Number(s);
+}
 function editarDinero(tablaNombre, x = {}) {
   const cuenta = tablaNombre === "Cuentas", campo = cuenta ? "saldo" : "cantidad";
   formulario(cuenta ? "Cuenta" : "Apartado", [["nombre", "Nombre", "text", x.nombre],
     cuenta && ["tipo", "Tipo", [["corriente", "Corriente"], ["ahorro", "Ahorro"], ["efectivo", "Efectivo"]], x.tipo || "corriente"],
     [campo, "Importe (€)", "text", x[campo]]].filter(Boolean),
-    (v) => guardarDinero({ tabla: tablaNombre, row: { ...x, ...v, id: x.id || newId(), actualizado_en: new Date().toISOString() } }),
+    (v) => {
+      const n = importe(v[campo]);
+      if (!v.nombre || !Number.isFinite(n)) return alert("Revisa el nombre y el importe.");
+      guardarDinero({ tabla: tablaNombre, row: { ...x, ...v, [campo]: String(n), id: x.id || newId(), actualizado_en: new Date().toISOString() } });
+    },
     x.id && (() => guardarDinero({ tabla: tablaNombre, borrar: x.id })));
 }
 const guardarDinero = (op) => intentar(async () => { privado.cuentas = await secure("saveCuentas", { ops: [op] }); });
 function pantallaCuentas() {
   const d = privado.cuentas;
   if (!d) { cargar("cuentas"); return [suave("Cargando…")]; }
-  const num = (v) => Number(String(v).replace(",", ".")) || 0;
+  if (d.error) return fallo("cuentas", d.error);
+  const num = (v) => importe(v) || 0;
   const euros = (n) => n.toLocaleString("es-ES", { style: "currency", currency: "EUR" });
   const total = d.Cuentas.reduce((t, c) => t + num(c.saldo), 0), reservado = d.Apartados.reduce((t, a) => t + num(a.cantidad), 0);
   const bloque = (titulo, nombre, campo) => card(titulo,
@@ -235,6 +296,7 @@ function subir(folderId, file) {
 function pantallaDocs() {
   const d = privado.docs;
   if (!d) { cargar("docs"); return [suave("Cargando…")]; }
+  if (d.error) return fallo("docs", d.error);
   return [btn("+ Carpeta", () => { const name = prompt("Nombre de la carpeta"); if (name) intentar(async () => { await secure("newFolder", { name }); delete privado.docs; }); }, "primary"),
     ...d.map((c) => card(c.name, c.files.map((f) => h("div", { className: "fila" },
       h("a", { href: `https://drive.google.com/file/d/${f.id}/view`, target: "_blank", rel: "noopener" }, f.name),
@@ -244,7 +306,9 @@ function pantallaDocs() {
 
 function pintarModulo(mod) {
   const protegido = mod === "cuentas" || mod === "docs";
+  if (pinToken && !pinVigente()) lock();
   if (protegido && !pinToken) privado = {};
+  if (protegido) touchPin();
   const pintar = { buscar: pantallaBuscar, ajustes: pantallaAjustes, compra: pantallaCompra, menu: pantallaMenu, notas: pantallaNotas, cuentas: pantallaCuentas, docs: pantallaDocs }[mod];
   $("modulo").replaceChildren(...(protegido && !pinToken ? pedirPin() : pintar()).filter(Boolean));
 }
@@ -272,7 +336,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 10;
+const VERSION = 12;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");
