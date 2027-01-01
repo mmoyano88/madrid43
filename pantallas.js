@@ -203,18 +203,120 @@ function pantallaMenu() {
 }
 
 // ---------- Notas ----------
-function editarNota(n = {}) {
-  formulario("Nota", [["icono", "Emoji", "text", n.icono || "📝"], ["titulo", "Título", "text", n.titulo],
-    ["texto", "Texto", "area", n.texto], ["fijada", "Fijar arriba", "checkbox", n.fijada]],
-    (v) => saveRow("Notas", { ...n, ...v }), n.id && (() => deleteRow("Notas", n.id)));
+// El texto se guarda con marcas: **negrita**, __subrayado__, "- [ ] " casilla y "- " punto.
+const EMOJIS = "📝 📌 ⭐ ❤️ 🏠 🛒 🍽️ 🎂 🎁 🎄 ✈️ 🚗 🏖️ 👶 👧 🧸 🎒 🏫 💊 🩺 🐾 🔧 💡 🔑 📞 📅 ⏰ 💶 🧾 📦 🧹 🌱 🎵 🎬 📷 📚 ⚽ 🏃 🎨 ✅ ❗ ❓".split(" ");
+const TIPOS = [["- [x] ", "x"], ["- [ ] ", "c"], ["- ", "p"]];
+
+function formato(texto) {
+  return String(texto).split(/(\*\*.+?\*\*|__.+?__)/).filter(Boolean).map((t) =>
+    /^\*\*.+\*\*$/.test(t) ? h("b", {}, formato(t.slice(2, -2)))
+      : /^__.+__$/.test(t) ? h("u", {}, formato(t.slice(2, -2))) : document.createTextNode(t));
 }
+function lineaEditor(l) {
+  const [marca, tipo] = TIPOS.find(([m]) => l.startsWith(m)) || ["", ""];
+  const d = h("div", {}, l.length > marca.length ? formato(l.slice(marca.length)) : h("br", {}));
+  if (tipo) d.dataset.t = tipo;
+  return d;
+}
+function aTexto(nodo) {
+  if (nodo.nodeType === 3) return nodo.textContent.replace(/\u00a0/g, " ");
+  const dentro = [...nodo.childNodes].map(aTexto).join("");
+  if (!dentro) return "";
+  if (nodo.tagName === "B" || nodo.tagName === "STRONG") return `**${dentro}**`;
+  return nodo.tagName === "U" ? `__${dentro}__` : dentro;
+}
+function leerEditor(ed) {
+  const lineas = [];
+  let suelta = null;
+  for (const n of ed.childNodes) {
+    if (n.tagName === "DIV") {
+      lineas.push((TIPOS.find((t) => t[1] === n.dataset.t)?.[0] || "") + aTexto(n));
+      suelta = null;
+    } else if (n.tagName === "BR") suelta = null;
+    else if (suelta === null) suelta = lineas.push(aTexto(n)) - 1;
+    else lineas[suelta] += aTexto(n);
+  }
+  return lineas.join("\n").replace(/\n+$/, "");
+}
+
+function editarNota(n = {}) {
+  let icono = n.icono || "📝";
+  const titulo = h("input", { placeholder: "Título", value: n.titulo || "" });
+  const subtitulo = h("input", { placeholder: "Descripción", value: n.subtitulo || "" });
+  const ed = h("div", { className: "editor", contentEditable: "true" }, String(n.texto || "").split("\n").map(lineaEditor));
+  const fijada = h("input", { type: "checkbox", checked: !!n.fijada });
+  const rejilla = h("div", { className: "emojis", hidden: true }, EMOJIS.map((x) => btn(x, () => { icono = x; boton.textContent = x; rejilla.hidden = true; })));
+  const boton = btn(icono, () => (rejilla.hidden = !rejilla.hidden), "emoji");
+
+  // Línea donde está el cursor.
+  const linea = () => {
+    let x = getSelection().anchorNode;
+    while (x && x.parentNode !== ed) x = x.parentNode;
+    return x?.tagName === "DIV" ? x : null;
+  };
+  const tipo = (t) => {
+    ed.focus();
+    if (!linea()) document.execCommand("formatBlock", false, "div");
+    const l = linea();
+    if (!l) return;
+    if (l.dataset.t === t || (t === "c" && l.dataset.t === "x")) delete l.dataset.t; else l.dataset.t = t;
+  };
+  const herramienta = (contenido, fn) => {
+    const b = btn(contenido, fn);
+    b.onpointerdown = (e) => e.preventDefault(); // no se pierde la selección
+    return b;
+  };
+  const barra = h("div", { className: "fila barra" },
+    herramienta(h("b", {}, "N"), () => document.execCommand("bold")),
+    herramienta(h("u", {}, "S"), () => document.execCommand("underline")),
+    herramienta("☐ Casilla", () => tipo("c")), herramienta("• Punto", () => tipo("p")));
+
+  ed.addEventListener("click", (e) => { // tocar el cuadro marca o desmarca
+    const l = e.target.closest("div[data-t]");
+    if (l && l !== ed && l.dataset.t !== "p" && e.clientX - l.getBoundingClientRect().left < 28) l.dataset.t = l.dataset.t === "x" ? "c" : "x";
+  });
+  ed.addEventListener("beforeinput", (e) => { // Intro en una línea vacía termina la lista
+    const l = linea();
+    if (e.inputType === "insertParagraph" && l?.dataset.t && !l.textContent) { e.preventDefault(); delete l.dataset.t; }
+  });
+  ed.addEventListener("input", () => { const l = linea(); if (l?.dataset.t === "x" && !l.textContent) l.dataset.t = "c"; });
+  ed.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); });
+
+  const valores = () => ({ icono, titulo: titulo.value.trim(), subtitulo: subtitulo.value.trim(), texto: leerEditor(ed), fijada: fijada.checked });
+  const inicial = JSON.stringify(valores());
+  const d = h("dialog", { className: "nota" });
+  const salir = () => { d.close(); d.remove(); };
+  const cancelar = () => { if (JSON.stringify(valores()) === inicial || confirm("¿Descartar los cambios?")) salir(); };
+  const guardar = () => {
+    const ahora = tabla("Notas").find((x) => x.id === n.id);
+    if (ahora && ahora.actualizada_en !== n.actualizada_en && !confirm("La nota ha cambiado en otro móvil. ¿Guardar la tuya encima?")) return;
+    const v = valores();
+    salir();
+    if (v.titulo || v.texto) saveRow("Notas", { ...n, ...v });
+  };
+  d.addEventListener("cancel", (e) => { e.preventDefault(); cancelar(); });
+  d.append(
+    h("div", { className: "fila cabecera" }, btn("✕", cancelar), h("h2", {}, n.id ? "Editar nota" : "Nueva nota"), btn("Guardar", guardar, "primary")),
+    h("div", { className: "fila" }, boton, titulo), rejilla, h("div", { className: "fila" }, subtitulo), barra, ed,
+    h("label", { className: "fila" }, fijada, "Fijar arriba"),
+    ...(n.id ? [btn("Borrar nota", () => { if (confirm("¿Borrar la nota?")) { salir(); deleteRow("Notas", n.id); } })] : []));
+  document.body.append(d);
+  d.showModal();
+}
+
 function pantallaNotas() {
-  const notas = [...tabla("Notas")].sort((a, b) => b.fijada - a.fijada);
-  return [btn("+ Nota", () => editarNota(), "primary"), ...notas.map((n) => card(`${n.icono || "📝"} ${n.titulo || "Sin título"}`,
-    String(n.texto || "").split("\n").map((l, i) => CASILLA.test(l)
-      ? btn((l.startsWith("- [x]") ? "☑ " : "☐ ") + l.replace(CASILLA, ""), () => alternarCasilla(n.id, i), "casilla")
-      : h("p", {}, l)),
-    h("div", { className: "fila" }, btn("+ Casilla", () => { const t = prompt("Texto de la casilla"); if (t) anadirCasilla(n.id, t); }), btn("Editar", () => editarNota(n)))))];
+  const notas = [...tabla("Notas")].sort((a, b) => b.fijada - a.fijada || String(b.actualizada_en).localeCompare(a.actualizada_en));
+  return [btn("+ Nota", () => editarNota(), "primary"), ...notas.map((n) => {
+    const lineas = String(n.texto || "").split("\n");
+    return card(`${n.icono || "📝"} ${n.titulo || "Sin título"}`,
+      n.subtitulo && suave(n.subtitulo),
+      lineas.map((l, i) => CASILLA.test(l)
+        ? h("button", { type: "button", className: "casilla", onclick: () => alternarCasilla(n.id, i) }, l.startsWith("- [x]") ? "☑ " : "☐ ", formato(l.replace(CASILLA, "")))
+        : h("p", {}, l.startsWith("- ") ? ["• ", formato(l.slice(2))] : formato(l))),
+      h("div", { className: "fila" }, btn("Editar", () => editarNota(n)),
+        lineas.some((l) => l.startsWith("- [x]")) && btn("Marcadas al final", () => marcadasAlFinal(n.id)),
+        btn("Copiar", () => navigator.clipboard.writeText(String(n.texto || "").replace(/\*\*|__/g, "")).then(() => say("Texto copiado.")))));
+  })];
 }
 
 // ---------- Cuentas y Documentos (con PIN) ----------
@@ -336,7 +438,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 12;
+const VERSION = 13;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");

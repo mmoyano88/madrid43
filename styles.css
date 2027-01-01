@@ -47,3 +47,20 @@ summary { padding: 10px 0; }
 .primary, button.on, .ficha.on { background: var(--acento, #1f6f5c); }
 nav a small { display: block; font-weight: 800; color: var(--acento, #1f6f5c); }
 header h1 { flex: 1; }
+
+/* Editor de notas */
+dialog.nota { width: 100vw; max-width: 520px; height: 100dvh; max-height: 100dvh; box-sizing: border-box; }
+dialog.nota > * { margin-bottom: 10px; }
+.cabecera h2 { flex: 1; margin: 0; font-size: 20px; }
+.emoji { font-size: 24px; }
+.emojis:not([hidden]) { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.emojis button { padding: 0; font-size: 24px; }
+.editor { min-height: 38dvh; padding: 12px; border: 1px solid #ddd; border-radius: 16px; outline: none; }
+.editor div { min-height: 1.5em; }
+.editor div[data-t] { position: relative; padding-left: 28px; }
+.editor div[data-t]::before { position: absolute; left: 4px; content: "•"; }
+.editor div[data-t="c"]::before { content: "☐"; }
+.editor div[data-t="x"]::before { content: "☑"; }
+.editor div[data-t="x"] { color: #777; }
+dialog.nota label { flex-direction: row; align-items: center; }
+.barra button { border: 1px solid #ddd; }
