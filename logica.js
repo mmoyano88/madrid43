@@ -29,10 +29,14 @@ function alternar(id) {
 }
 
 // Si ya existe se reactiva; si no, se crea en "Otros".
-function anadir(nombre, lista = "compra", categoriaId = "otros") {
+// Devuelve el id si es un producto nuevo que ha ido a "Otros".
+function anadir(nombre, lista = "compra") {
   const a = articulos(lista).find((x) => limpio(x.nombre) === limpio(nombre));
   if (a) { if (!a.pendiente) alternar(a.id); return; }
-  saveRow("Articulos", { nombre: nombre.trim(), icono: "", categoriaId, listaId: lista, pendiente: true, usos: 0, borrado: false });
+  const igual = tabla("Articulos").find((x) => !x.borrado && limpio(x.nombre) === limpio(nombre));
+  const id = newId();
+  saveRow("Articulos", { id, nombre: nombre.trim(), icono: "", categoriaId: igual?.categoriaId || "otros", listaId: lista, pendiente: true, usos: 0, borrado: false });
+  return igual ? null : id;
 }
 
 // ---------- Menú ----------

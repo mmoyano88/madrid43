@@ -50,9 +50,9 @@ function editable(fila, e) {
 }
 
 // ---------- Compra ----------
-function aviso(texto, deshacer) {
+function aviso(texto, deshacer, accion = "Deshacer") {
   document.querySelector(".toast")?.remove();
-  const t = h("div", { className: "toast" }, texto, btn("Deshacer", () => { t.remove(); deshacer(); }));
+  const t = h("div", { className: "toast" }, texto, btn(accion, () => { t.remove(); deshacer(); }));
   document.body.append(t);
   setTimeout(() => t.remove(), 4000);
 }
@@ -74,15 +74,34 @@ function pasillo(c, items) {
   return h("div", { className: "pasillo" }, h("img", { src: ICONOS[c.id] || ICONOS.otros, alt: "" }),
     h("h2", {}, c.nombre), h("div", { className: "fichas" }, items.map(ficha)));
 }
+let listaActual = "compra", semanaVista = null;
+function editarLista(l = {}) {
+  formulario(l.id ? "Lista" : "Nueva lista", [["nombre", "Nombre", "text", l.nombre]],
+    (v) => { if (!v.nombre) return; const id = l.id || newId(); listaActual = id; saveRow("Listas", { id, nombre: v.nombre, orden: l.orden ?? tabla("Listas").length + 1 }); },
+    l.id && l.id !== "compra" && (() => { listaActual = "compra"; deleteRow("Listas", l.id); }));
+}
+function chips(items, activo, elegir, mantener) {
+  return h("div", { className: "fila" }, items.map(([id, texto]) => {
+    const b = btn(texto, () => elegir(id), id === activo ? "on" : "");
+    if (mantener) b.oncontextmenu = (e) => { e.preventDefault(); mantener(id); };
+    return b;
+  }));
+}
 function pantallaCompra() {
   const input = h("input", { placeholder: "Añadir producto…", value: borrador, oninput: (e) => (borrador = e.target.value) });
   input.setAttribute("list", "productos");
   const form = h("form", { className: "fila" }, input, h("button", { className: "primary" }, "Añadir"),
-    h("datalist", { id: "productos" }, articulos("compra").map((a) => h("option", { value: a.nombre }))));
-  form.onsubmit = (e) => { e.preventDefault(); const n = input.value.trim(); borrador = ""; if (n) anadir(n); };
-  const lista = pendientes(), usados = recientes().slice(0, 12);
-  const todos = articulos("compra");
-  return [form,
+    h("datalist", { id: "productos" }, articulos(listaActual).map((a) => h("option", { value: a.nombre }))));
+  form.onsubmit = (e) => { e.preventDefault(); const n = input.value.trim(); borrador = "";
+    const nuevo = n && anadir(n, listaActual);
+    if (nuevo) aviso(n + " está en Otros", () => editarArticulo(tabla("Articulos").find((a) => a.id === nuevo)), "Cambiar");
+  };
+  const lista = pendientes(listaActual), usados = recientes(listaActual).slice(0, 12);
+  const todos = articulos(listaActual);
+  const listas = [...tabla("Listas")].sort(porOrden);
+  return [h("div", { className: "fila" },
+      chips(listas.map((l) => [l.id, l.nombre]), listaActual, (id) => { listaActual = id; render(); }, (id) => editarLista(listas.find((l) => l.id === id))),
+      btn("+ Lista", () => editarLista())), form,
     ...(lista.length ? lista.map((c) => pasillo(c, c.items)) : [suave("No hay nada pendiente.")]),
     usados.length && card("Recientes", h("div", { className: "fichas" }, usados.map(ficha))),
     card("Catálogo", [...tabla("Categorias")].sort(porOrden).map((c) => {
@@ -108,6 +127,25 @@ function editarReceta(r = {}) {
   formulario("Receta", [["nombre", "Nombre", "text", r.nombre], ["ingredientes", "Ingredientes (separados por comas)", "area", r.ingredientes]],
     (v) => v.nombre && saveRow("Recetas", { ...r, ...v, activo: true }));
 }
+function editarPlantilla(semana, dia, m) {
+  formulario(`Semana ${semana} · ${DIAS[dia - 1]}`, [["comida", "Comida", "text", m?.comida], ["cena", "Cena", "text", m?.cena]],
+    (v) => saveRow("Menu", { semana, dia, ...v }));
+}
+const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+function plantillas() {
+  const semanas = [...new Set(tabla("Menu").map((m) => Number(m.semana)))].sort((a, b) => a - b);
+  if (!semanas.includes(semanaVista)) semanaVista = semanas[0] ?? null;
+  const filas = tabla("Menu").filter((m) => Number(m.semana) === semanaVista);
+  return card("Semanas que se repiten",
+    chips(semanas.map((s) => [s, "Semana " + s]), semanaVista, (s) => { semanaVista = s; render(); }),
+    semanaVista && DIAS.map((nombre, i) => {
+      const m = filas.find((x) => Number(x.dia) === i + 1);
+      return btn(`${nombre}: ${m?.comida || "—"} / ${m?.cena || "—"}`, () => editarPlantilla(semanaVista, i + 1, m), "casilla");
+    }),
+    h("div", { className: "fila" },
+      btn("+ Semana", () => { semanaVista = (semanas.at(-1) || 0) + 1; saveRow("Menu", { semana: semanaVista, dia: 1, comida: "", cena: "" }); }),
+      semanaVista && btn("Borrar semana", () => confirm("¿Borrar la semana " + semanaVista + "?") && filas.forEach((m) => deleteRow("Menu", KEYS.Menu(m))))));
+}
 function pantallaMenu() {
   const lunes = monday(today());
   const dias = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(lunes, i));
@@ -122,6 +160,7 @@ function pantallaMenu() {
     if (nuevos.length && confirm("Añadir: " + nuevos.map((i) => i.nombre).join(", "))) anadirIngredientes(nuevos);
     else if (!nuevos.length) say("No hay ingredientes nuevos.");
   }, "primary"),
+  plantillas(),
   card("Recetas", tabla("Recetas").map((r) => btn(r.nombre, () => editarReceta(r))), btn("+ Receta", () => editarReceta(), "primary"))];
 }
 
@@ -179,7 +218,9 @@ function pantallaCuentas() {
     d[nombre].map((x) => btn(`${x.nombre}: ${euros(num(x[campo]))}`, () => editarDinero(nombre, x))),
     btn("+ Añadir", () => editarDinero(nombre), "primary"));
   return [card("Disponible", h("h1", {}, euros(total - reservado)), suave(`Total ${euros(total)} · Reservado ${euros(reservado)}`)),
-    bloque("Cuentas", "Cuentas", "saldo"), bloque("Apartados", "Apartados", "cantidad")];
+    bloque("Cuentas", "Cuentas", "saldo"), bloque("Apartados", "Apartados", "cantidad"),
+    d.historial?.length && card("Evolución", [...d.historial].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 12)
+      .map((f) => h("p", {}, `${fmt(f.fecha, { day: "numeric", month: "short", year: "numeric" })}: ${euros(num(f.total))} · disponible ${euros(num(f.disponible))}`)))];
 }
 function subir(folderId, file) {
   if (file.size > 8e6) return say("Máximo 8 MB por archivo.");
@@ -231,7 +272,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 9;
+const VERSION = 10;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");
