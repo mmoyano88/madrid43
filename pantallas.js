@@ -163,64 +163,158 @@ function pantallaCompra() {
     suave("Mantén pulsado un producto para editarlo. Iconos: OpenMoji (CC BY-SA 4.0).")];
 }
 
-// ---------- Menú y recetas ----------
-function opcionesReceta() { return [["", "—"], ...tabla("Recetas").map((r) => [r.nombre, r.nombre])]; }
-function editarDia(fecha) {
-  const m = menuDe(fecha), cambio = tabla("MenuCambios").find((x) => x.fecha === fecha && (x.comida || x.cena));
-  formulario(fmt(fecha, { weekday: "long", day: "numeric" }), [["comida", "Comida", "text", m.comida], ["r1", "…o una receta", opcionesReceta()],
-    ["cena", "Cena", "text", m.cena], ["r2", "…o una receta", opcionesReceta()],
-    ["donde", "Guardar en", [["dia", "Solo este día"], ["plantilla", "Todas las semanas iguales"]], cambio ? "dia" : "plantilla"]], (v) => {
-    const r = { comida: v.r1 || v.comida, cena: v.r2 || v.cena };
-    if (v.donde === "dia") return void saveRow("MenuCambios", { fecha, ...r });
-    saveRow("Menu", { semana: semanaDe(fecha) || 1, dia: ((new Date(fecha).getUTCDay() + 6) % 7) + 1, ...r });
-    if (cambio) deleteRow("MenuCambios", fecha);
-  }, cambio && (() => deleteRow("MenuCambios", fecha)));
+// ---------- Menú y platos ----------
+const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+const CATS = { arroces: ["🍚", "Arroces", "#e0a100"], pastas: ["🍝", "Pastas y lasañas", "#e4672a"], aves: ["🐔", "Aves", "#b07d3c"], cerdo: ["🐷", "Cerdo", "#d0577a"], pescados: ["🐟", "Pescados", "#2a7fc1"], caliente: ["🥘", "Caliente", "#c0392b"], picoteo: ["🌮", "Picoteo cenas", "#7a4a8f"], otros: ["🍳", "Otros", "#5f7a3a"] };
+const platos = () => [...tabla("Recetas")].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+const catDe = (x) => (CATS[x.categoria] ? x.categoria : "otros");
+const plato = (nombre) => tabla("Recetas").find((r) => limpio(r.nombre) === limpio(nombre));
+function etiquetaPlato(nombre) {
+  const r = nombre && plato(nombre), c = r && CATS[catDe(r)];
+  const e = h("span", { className: "plato" }, nombre ? `${c ? c[0] + " " : ""}${nombre}` : "—");
+  if (c) e.style.borderColor = c[2];
+  return e;
 }
-function editarReceta(r = {}) {
-  formulario("Receta", [["nombre", "Nombre", "text", r.nombre], ["ingredientes", "Ingredientes (separados por comas)", "area", r.ingredientes],
-    ["tipo", "Tipo", [["", "Comida o cena"], ["comida", "Comida"], ["cena", "Cena"]], r.tipo], ["etiquetas", "Etiquetas", "text", r.etiquetas], ["notas", "Preparación o notas", "area", r.notas]],
-    (v) => v.nombre && saveRow("Recetas", { ...r, ...v, activo: true }), r.id && (() => deleteRow("Recetas", r.id)));
+function ventana(titulo, contenido, accion) {
+  const d = h("dialog", { className: "nota" });
+  const cerrar = () => { d.close(); d.remove(); };
+  d.addEventListener("cancel", cerrar);
+  d.append(h("div", { className: "fila cabecera" }, btn("✕", cerrar), h("h2", {}, titulo), accion && btn(accion[0], () => accion[1](cerrar), "primary")), ...contenido);
+  document.body.append(d); d.showModal();
+  return cerrar;
+}
+const porCategorias = (lista, boton) => Object.entries(CATS).map(([k, [icono, nombre]]) => {
+  const suyos = lista.filter((r) => catDe(r) === k);
+  return suyos.length && h("div", {}, h("h3", {}, `${icono} ${nombre}`), suyos.map(boton));
+});
+
+// Buscador de platos para un hueco del menú.
+function elegirPlato(titulo, actual, elegir) {
+  const res = h("div", {});
+  const input = h("input", { type: "search", placeholder: "Buscar o escribir un plato…" });
+  let cerrar;
+  const usar = (n) => { cerrar(); elegir(n); };
+  const pintar = () => {
+    const q = limpio(input.value);
+    res.replaceChildren(...[
+      q && btn(`Usar «${input.value.trim()}»`, () => usar(input.value.trim())),
+      q && !plato(input.value) && btn("+ Guardar como plato nuevo", () => editarReceta({ nombre: input.value.trim() }, usar)),
+      ...porCategorias(platos().filter((r) => limpio(r.nombre).includes(q)), (r) => btn(r.nombre, () => usar(r.nombre), "casilla")),
+    ].filter(Boolean));
+  };
+  input.oninput = pintar;
+  cerrar = ventana(titulo, [h("div", { className: "fila" }, input), h("div", { className: "fila" }, btn("+ Plato nuevo", () => editarReceta({}, usar)), actual && btn("Dejar vacío", () => usar(""))), res]);
+  pintar();
+}
+
+// Editor de plato: un campo por ingrediente, con sugerencias de la compra.
+function editarReceta(r = {}, despues) {
+  const nombre = h("input", { placeholder: "Nombre del plato", value: r.nombre || "" });
+  const categoria = h("select", {}, Object.entries(CATS).map(([value, c]) => h("option", { value }, `${c[0]} ${c[1]}`)));
+  categoria.value = catDe(r);
+  const notas = h("textarea", { rows: 3, placeholder: "Preparación o notas" });
+  notas.value = r.notas || "";
+  const campos = h("div", {});
+  const catalogo = () => [...new Map(tabla("Articulos").filter((a) => !a.borrado).map((a) => [limpio(a.nombre), a.nombre])).values()];
+  const campo = (valor = "") => {
+    const i = h("input", { placeholder: "Ingrediente", value: valor, autocomplete: "off" });
+    const sug = h("div", { className: "fila" });
+    const sugerir = () => {
+      const q = limpio(i.value);
+      const s = q ? catalogo().filter((n) => limpio(n).includes(q) && limpio(n) !== q).slice(0, 5) : [];
+      sug.replaceChildren(...s.map((n) => { const b = btn(n, () => { i.value = n; sug.replaceChildren(); }); b.onpointerdown = (e) => e.preventDefault(); return b; }));
+    };
+    i.oninput = sugerir;
+    i.onblur = () => setTimeout(() => sug.replaceChildren(), 200);
+    i.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); campo().focus(); } };
+    const caja = h("div", {}, h("div", { className: "fila" }, i, btn("✕", () => caja.remove())), sug);
+    campos.append(caja);
+    return i;
+  };
+  String(r.ingredientes || "").split(/[\n,;]/).map((x) => x.trim()).filter(Boolean).forEach(campo);
+  campo();
+  ventana(r.id ? "Editar plato" : "Plato nuevo", [
+    h("div", { className: "fila" }, nombre), h("div", { className: "fila" }, categoria), h("h3", {}, "Ingredientes"), campos,
+    btn("+ Ingrediente", () => campo().focus()), h("div", { className: "fila" }, notas),
+    r.id && btn("Borrar plato", () => { if (confirm("¿Borrar el plato?")) { document.querySelector("dialog:last-of-type").remove(); deleteRow("Recetas", r.id); } }),
+  ].filter(Boolean), ["Guardar", (cerrar) => {
+    const n = nombre.value.trim();
+    if (!n) return alert("Falta el nombre.");
+    // Se usa el nombre del catálogo (huevo = Huevos). Lo que no exista, se añade.
+    const lista = [...campos.querySelectorAll("input")].map((i) => i.value.trim()).filter(Boolean).map((x) => {
+      const a = tabla("Articulos").find((y) => !y.borrado && raiz(y.nombre) === raiz(x));
+      if (a) return a.nombre;
+      saveRow("Articulos", { nombre: x, icono: "", categoriaId: "otros", listaId: "compra", pendiente: false, usos: 0, borrado: false });
+      return x;
+    });
+    saveRow("Recetas", { ...r, nombre: n, categoria: categoria.value, ingredientes: [...new Set(lista)].join("\n"), notas: notas.value.trim(), activo: true });
+    cerrar();
+    despues?.(n);
+  }]);
+}
+
+const diaSemana = (fecha) => (new Date(fecha).getUTCDay() + 6) % 7;
+const filaMenu = (semana, i) => tabla("Menu").find((m) => Number(m.semana) === semana && Number(m.dia) === i + 1);
+const listaSemanas = () => [...new Set(tabla("Menu").map((m) => Number(m.semana)))].filter(Boolean).sort((a, b) => a - b);
+
+// Creador de semanas: comida y cena de lunes a domingo.
+function editarSemana(semana) {
+  const borrador = DIAS.map((_, i) => ({ comida: filaMenu(semana, i)?.comida || "", cena: filaMenu(semana, i)?.cena || "" }));
+  const hueco = (i, k, titulo) => {
+    const b = btn("", () => elegirPlato(`${DIAS[i]} · ${titulo}`, borrador[i][k], (n) => { borrador[i][k] = n; pintar(); }), "hueco");
+    const pintar = () => b.replaceChildren(h("small", {}, titulo), etiquetaPlato(borrador[i][k]));
+    pintar();
+    return b;
+  };
+  const existe = listaSemanas().includes(semana);
+  ventana("Semana " + semana, [
+    ...DIAS.map((d, i) => h("div", {}, h("h3", {}, d), hueco(i, "comida", "Comida"), hueco(i, "cena", "Cena"))),
+    ...(existe ? [btn("Borrar semana", () => { if (confirm("¿Borrar la semana " + semana + "?")) { document.querySelector("dialog:last-of-type").remove(); DIAS.forEach((_, i) => filaMenu(semana, i) && deleteRow("Menu", `${semana}|${i + 1}`)); } })] : []),
+  ], ["Guardar", (cerrar) => { borrador.forEach((x, i) => saveRow("Menu", { semana, dia: i + 1, ...x })); semanaVista = semana; cerrar(); }]);
+}
+
+// Cambia un plato de un día de la semana en curso.
+function cambiarPlato(fecha, k, titulo) {
+  const m = menuDe(fecha);
+  elegirPlato(titulo, m[k], (n) => formulario("¿Dónde guardarlo?", [["donde", "Aplicar a", [["dia", "Solo este día"], ["plantilla", "Siempre que toque esta semana"]]]], ({ donde }) => {
+    const nuevo = { ...m, [k]: n };
+    if (donde === "dia") return void saveRow("MenuCambios", { fecha, ...nuevo });
+    saveRow("Menu", { semana: semanaDe(fecha) || 1, dia: diaSemana(fecha) + 1, [k]: n });
+    if (tabla("MenuCambios").some((x) => x.fecha === fecha)) saveRow("MenuCambios", { fecha, [k]: n });
+  }));
+}
+
+function verPlatos() {
+  ventana("Platos guardados", porCategorias(platos(), (r) => btn(r.nombre, () => { document.querySelector("dialog:last-of-type").remove(); editarReceta(r); }, "casilla")).filter(Boolean), ["+ Nuevo", (cerrar) => { cerrar(); editarReceta(); }]);
 }
 function aLaCompra() {
   formulario("Ingredientes a la compra", [["dias", "¿Para cuándo?", [["1", "Hoy y mañana"], ["2", "3 días"], ["6", "7 días"], ["13", "2 semanas"]], "6"]], ({ dias }) => {
     const nuevos = ingredientes(today(), addDays(today(), Number(dias))).filter((i) => !i.yaPendiente);
-    if (!nuevos.length) return "No hay ingredientes nuevos. Revisa que los platos coincidan con tus recetas.";
+    if (!nuevos.length) return "No hay ingredientes nuevos.";
     setTimeout(() => formulario("Desmarca lo que ya tengas", nuevos.map((i, n) => [String(n), i.nombre, "checkbox", true]),
       (v) => anadirIngredientes(nuevos.filter((_, n) => v[n]))));
   });
 }
-function editarPlantilla(semana, dia, m) {
-  formulario(`Semana ${semana} · ${DIAS[dia - 1]}`, [["comida", "Comida", "text", m?.comida], ["cena", "Cena", "text", m?.cena]],
-    (v) => saveRow("Menu", { semana, dia, ...v }));
-}
-const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
-function plantillas() {
-  const semanas = [...new Set(tabla("Menu").map((m) => Number(m.semana)))].sort((a, b) => a - b);
-  if (!semanas.includes(semanaVista)) semanaVista = semanas[0] ?? null;
-  const filas = tabla("Menu").filter((m) => Number(m.semana) === semanaVista);
-  return card("Semanas que se repiten",
-    suave("Esta semana toca la " + (semanaDe(today()) ?? "—") + "."),
-    chips(semanas.map((s) => [s, "Semana " + s]), semanaVista, (s) => { semanaVista = s; render(); }),
-    semanaVista && DIAS.map((nombre, i) => {
-      const m = filas.find((x) => Number(x.dia) === i + 1);
-      return btn(`${nombre}: ${m?.comida || "—"} / ${m?.cena || "—"}`, () => editarPlantilla(semanaVista, i + 1, m), "casilla");
-    }),
-    h("div", { className: "fila" },
-      btn("+ Semana", () => { semanaVista = (semanas.at(-1) || 0) + 1; saveRow("Menu", { semana: semanaVista, dia: 1, comida: "", cena: "" }); }),
-      semanaVista && btn("Borrar semana", () => confirm("¿Borrar la semana " + semanaVista + "?") && filas.forEach((m) => deleteRow("Menu", KEYS.Menu(m))))));
-}
+
 function pantallaMenu() {
+  const semanas = listaSemanas(), actual = semanaDe(today());
+  if (!semanas.includes(semanaVista)) semanaVista = actual;
   const lunes = monday(today());
-  const dias = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(lunes, i));
-  return [...dias.map((d) => {
-    const m = menuDe(d);
-    const c = card(fmt(d, { weekday: "long", day: "numeric" }), h("p", {}, "Comida: " + (m.comida || "—")), h("p", {}, "Cena: " + (m.cena || "—")));
-    c.onclick = () => editarDia(d);
-    return c;
-  }),
-  btn("Ingredientes a la compra", aLaCompra, "primary"),
-  plantillas(),
-  card("Recetas", tabla("Recetas").map((r) => btn(r.nombre, () => editarReceta(r))), btn("+ Receta", () => editarReceta(), "primary"))];
+  return [
+    semanas.length && chips(semanas.map((s) => [s, `Semana ${s}${s === actual ? " · ahora" : ""}`]), semanaVista, (s) => { semanaVista = s; render(); }),
+    h("div", { className: "fila" }, btn("+ Semana", () => editarSemana((semanas.at(-1) || 0) + 1), "primary"), btn("A la compra", aLaCompra), btn("Platos", verPlatos)),
+    !semanas.length && suave("Crea vuestra primera semana."),
+    semanaVista && btn(`✎ Editar semana ${semanaVista}`, () => editarSemana(semanaVista)),
+    ...(semanaVista ? DIAS.map((d, i) => {
+      const fecha = addDays(lunes, i), enCurso = semanaVista === actual;
+      const m = enCurso ? menuDe(fecha) : filaMenu(semanaVista, i) || {};
+      return card(enCurso ? `${d} ${Number(fecha.slice(8))}` : d, [["comida", "Comida"], ["cena", "Cena"]].map(([k, t]) => {
+        const b = btn("", () => (enCurso ? cambiarPlato(fecha, k, `${d} · ${t}`) : editarSemana(semanaVista)), "hueco");
+        b.append(h("small", {}, t), etiquetaPlato(m[k]));
+        return b;
+      }));
+    }) : []),
+  ];
 }
 
 // ---------- Notas ----------
@@ -549,7 +643,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 16;
+const VERSION = 17;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");

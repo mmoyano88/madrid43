@@ -1,6 +1,7 @@
 // Reglas de la app, sin pantallas. Usa la copia local (compra) y saveRow de app.js.
 const tabla = (t) => compra?.[t] ?? [];
 const limpio = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+const raiz = (t) => limpio(t).split(" ").map((p) => p.replace(/(es|s)$/, "")).join(" ");
 const porOrden = (a, b) => a.orden - b.orden;
 
 // ---------- Lista de la compra ----------
@@ -31,7 +32,7 @@ function alternar(id) {
 // Si ya existe se reactiva; si no, se crea en "Otros".
 // Devuelve el id si es un producto nuevo que ha ido a "Otros".
 function anadir(nombre, lista = "compra") {
-  const raiz = (t) => limpio(t).split(" ").map((p) => p.replace(/(es|s)$/, "")).join(" ");
+  
   const a = articulos(lista).find((x) => raiz(x.nombre) === raiz(nombre));
   if (a) { if (!a.pendiente) alternar(a.id); return; }
   const igual = tabla("Articulos").find((x) => !x.borrado && limpio(x.nombre) === limpio(nombre));
@@ -65,7 +66,7 @@ function ingredientes(desde, hasta, lista = "compra") {
   for (let d = desde; d <= hasta; d = addDays(d, 1)) {
     for (const plato of Object.values(menuDe(d))) {
       const receta = tabla("Recetas").find((r) => plato && limpio(r.nombre) === limpio(plato));
-      for (const i of String(receta?.ingredientes || "").split(",").map((x) => x.trim()).filter(Boolean)) {
+      for (const i of String(receta?.ingredientes || "").split(/[\n,;]/).map((x) => x.trim()).filter(Boolean)) {
         const k = limpio(i);
         total.set(k, { nombre: i, veces: (total.get(k)?.veces || 0) + 1 });
       }

@@ -82,3 +82,9 @@ progress { width: 100%; accent-color: var(--acento, #1f6f5c); }
 dialog.nota .pie label { flex-direction: row; align-items: center; gap: 10px; margin: 0; }
 .pie input[type="checkbox"] { width: 22px; height: 22px; margin: 0; padding: 0; }
 .pie .borrar { color: #b3261e; border: 1px solid #e4c3c0; }
+
+dialog.nota h3, #modulo h3 { margin: 14px 0 6px; font-size: 16px; }
+dialog.nota .casilla { display: block; width: 100%; min-height: 40px; font-weight: 400; }
+.hueco { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: auto; padding: 4px 0; text-align: left; background: none; }
+.hueco small { font-weight: 400; color: #777; }
+.plato { border-left: 4px solid transparent; padding-left: 8px; }
