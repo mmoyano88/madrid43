@@ -268,6 +268,7 @@ function editarSemana(semana) {
   };
   const existe = listaSemanas().includes(semana);
   ventana("Semana " + semana, [
+    h("div", { className: "fila" }, btn("📋 Platos", verPlatos), btn("+ Plato", () => editarReceta())),
     ...DIAS.map((d, i) => h("div", {}, h("h3", {}, d), hueco(i, "comida", "Comida"), hueco(i, "cena", "Cena"))),
     ...(existe ? [btn("Borrar semana", () => { if (confirm("¿Borrar la semana " + semana + "?")) { document.querySelector("dialog:last-of-type").remove(); DIAS.forEach((_, i) => filaMenu(semana, i) && deleteRow("Menu", `${semana}|${i + 1}`)); } })] : []),
   ], ["Guardar", (cerrar) => { borrador.forEach((x, i) => saveRow("Menu", { semana, dia: i + 1, ...x })); semanaVista = semana; cerrar(); }]);
@@ -301,9 +302,10 @@ function pantallaMenu() {
   if (!semanas.includes(semanaVista)) semanaVista = actual;
   const lunes = monday(today());
   return [
-    semanas.length && chips(semanas.map((s) => [s, `Semana ${s}${s === actual ? " · ahora" : ""}`]), semanaVista, (s) => { semanaVista = s; render(); }),
-    h("div", { className: "fila" }, btn("+ Semana", () => editarSemana((semanas.at(-1) || 0) + 1), "primary"), btn("A la compra", aLaCompra), btn("Platos", verPlatos)),
-    !semanas.length && suave("Crea vuestra primera semana."),
+    h("div", { className: "tira" }, btn("+", () => editarSemana((semanas.at(-1) || 0) + 1), "mas"),
+      semanas.map((s) => btn(`Semana ${s}${s === actual ? " · ahora" : ""}`, () => { semanaVista = s; render(); }, s === semanaVista ? "on" : ""))),
+    btn("🛒 Añadir ingredientes a la compra", aLaCompra, "a-compra"),
+    !semanas.length && suave("Crea vuestra primera semana con el +."),
     semanaVista && btn(`✎ Editar semana ${semanaVista}`, () => editarSemana(semanaVista)),
     ...(semanaVista ? DIAS.map((d, i) => {
       const fecha = addDays(lunes, i), enCurso = semanaVista === actual;
@@ -643,7 +645,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 17;
+const VERSION = 18;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");

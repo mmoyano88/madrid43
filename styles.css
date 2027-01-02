@@ -88,3 +88,8 @@ dialog.nota .casilla { display: block; width: 100%; min-height: 40px; font-weigh
 .hueco { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: auto; padding: 4px 0; text-align: left; background: none; }
 .hueco small { font-weight: 400; color: #777; }
 .plato { border-left: 4px solid transparent; padding-left: 8px; }
+
+.tira { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.tira button { flex: none; white-space: nowrap; }
+.tira .mas { width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; font-size: 22px; }
+.a-compra { display: block; width: 100%; background: transparent; border: 2px dashed var(--acento, #1f6f5c); color: var(--acento, #1f6f5c); }
