@@ -239,14 +239,27 @@ function lineaEditor(l) {
   if (tipo) d.dataset.t = tipo;
   return d;
 }
-function aTexto(nodo) {
-  if (nodo.nodeType === 3) return nodo.textContent.replace(/\u00a0/g, " ");
-  const dentro = [...nodo.childNodes].map(aTexto).join("");
-  if (!dentro) return "";
-  if (nodo.tagName === "B" || nodo.tagName === "STRONG") return `**${dentro}**`;
-  if (nodo.tagName === "I" || nodo.tagName === "EM") return `~${dentro}~`;
-  return nodo.tagName === "U" ? `__${dentro}__` : dentro;
+const MARCAS = [["b", "**"], ["u", "__"], ["i", "~"]];
+function trozos(nodo, f = {}) {
+  if (nodo.nodeType === 3) return [{ ...f, texto: nodo.textContent.replace(/\u00a0/g, " ") }];
+  const t = nodo.tagName, e = nodo.style || {}, g = { ...f };
+  if (t === "B" || t === "STRONG" || /bold|[6-9]00/.test(e.fontWeight)) g.b = true;
+  if (t === "I" || t === "EM" || e.fontStyle === "italic") g.i = true;
+  if (t === "U" || /underline/.test(e.textDecoration)) g.u = true;
+  return [...nodo.childNodes].flatMap((h) => trozos(h, g));
 }
+function marcar(lista, nivel = 0) {
+  if (nivel === MARCAS.length) return lista.map((x) => x.texto).join("");
+  const [clave, marca] = MARCAS[nivel];
+  let salida = "";
+  for (let i = 0, j; i < lista.length; i = j) {
+    for (j = i + 1; j < lista.length && !!lista[j][clave] === !!lista[i][clave]; j++);
+    const dentro = marcar(lista.slice(i, j), nivel + 1);
+    salida += lista[i][clave] ? marca + dentro + marca : dentro;
+  }
+  return salida;
+}
+const aTexto = (nodo) => marcar(trozos(nodo).filter((x) => x.texto));
 function leerEditor(ed) {
   const lineas = [];
   let suelta = null;
@@ -278,8 +291,10 @@ function editarNota(n = {}, despues) {
   };
   let rango = null; // última selección dentro del texto (Android la pierde al tocar un botón)
   const recuperar = () => {
+    const s = getSelection();
+    if (document.activeElement === ed && s.rangeCount && ed.contains(s.anchorNode)) return;
     ed.focus();
-    if (rango) { getSelection().removeAllRanges(); getSelection().addRange(rango); }
+    if (rango) { s.removeAllRanges(); s.addRange(rango); }
   };
   const seleccionadas = () => [...ed.children].filter((x) => x.tagName === "DIV" && rango?.intersectsNode(x));
   const tipo = (t) => {
@@ -534,7 +549,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 15;
+const VERSION = 16;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");
