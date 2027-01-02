@@ -1,5 +1,5 @@
 // Pantallas de los módulos. Versión funcional; la interfaz se afinará después.
-const h = (tag, props, ...c) => el(tag, props || {}, ...c.flat().filter(Boolean));
+const h = (tag, props, ...c) => el(tag, props || {}, ...c.flat(Infinity).filter(Boolean));
 const btn = (texto, onclick, className = "") => h("button", { type: "button", className, onclick }, texto);
 const card = (titulo, ...c) => h("div", { className: "card" }, titulo && h("h2", {}, titulo), ...c);
 const suave = (t) => h("p", { className: "soft" }, t);
@@ -224,14 +224,14 @@ function pantallaMenu() {
 }
 
 // ---------- Notas ----------
-// El texto se guarda con marcas: **negrita**, __subrayado__, "- [ ] " casilla y "- " punto.
+// El texto se guarda con marcas: **negrita**, ~cursiva~, __subrayado__, "- [ ] " casilla y "- " punto.
 const EMOJIS = "📝 📌 ⭐ ❤️ 🏠 🛒 🍽️ 🎂 🎁 🎄 ✈️ 🚗 🏖️ 👶 👧 🧸 🎒 🏫 💊 🩺 🐾 🔧 💡 🔑 📞 📅 ⏰ 💶 🧾 📦 🧹 🌱 🎵 🎬 📷 📚 ⚽ 🏃 🎨 ✅ ❗ ❓".split(" ");
 const TIPOS = [["- [x] ", "x"], ["- [ ] ", "c"], ["- ", "p"]];
 
 function formato(texto) {
-  return String(texto).split(/(\*\*.+?\*\*|__.+?__)/).filter(Boolean).map((t) =>
+  return String(texto).split(/(\*\*.+?\*\*|__.+?__|~.+?~)/).filter(Boolean).map((t) =>
     /^\*\*.+\*\*$/.test(t) ? h("b", {}, formato(t.slice(2, -2)))
-      : /^__.+__$/.test(t) ? h("u", {}, formato(t.slice(2, -2))) : document.createTextNode(t));
+      : /^__.+__$/.test(t) ? h("u", {}, formato(t.slice(2, -2))) : /^~.+~$/.test(t) ? h("i", {}, formato(t.slice(1, -1))) : document.createTextNode(t));
 }
 function lineaEditor(l) {
   const [marca, tipo] = TIPOS.find(([m]) => l.startsWith(m)) || ["", ""];
@@ -244,6 +244,7 @@ function aTexto(nodo) {
   const dentro = [...nodo.childNodes].map(aTexto).join("");
   if (!dentro) return "";
   if (nodo.tagName === "B" || nodo.tagName === "STRONG") return `**${dentro}**`;
+  if (nodo.tagName === "I" || nodo.tagName === "EM") return `~${dentro}~`;
   return nodo.tagName === "U" ? `__${dentro}__` : dentro;
 }
 function leerEditor(ed) {
@@ -260,7 +261,7 @@ function leerEditor(ed) {
   return lineas.join("\n").replace(/\n+$/, "");
 }
 
-function editarNota(n = {}) {
+function editarNota(n = {}, despues) {
   let icono = n.icono || "📝";
   const titulo = h("input", { placeholder: "Título", value: n.titulo || "" });
   const subtitulo = h("input", { placeholder: "Descripción", value: n.subtitulo || "" });
@@ -275,22 +276,38 @@ function editarNota(n = {}) {
     while (x && x.parentNode !== ed) x = x.parentNode;
     return x?.tagName === "DIV" ? x : null;
   };
-  const tipo = (t) => {
+  let rango = null; // última selección dentro del texto (Android la pierde al tocar un botón)
+  const recuperar = () => {
     ed.focus();
-    if (!linea()) document.execCommand("formatBlock", false, "div");
-    const l = linea();
-    if (!l) return;
-    if (l.dataset.t === t || (t === "c" && l.dataset.t === "x")) delete l.dataset.t; else l.dataset.t = t;
+    if (rango) { getSelection().removeAllRanges(); getSelection().addRange(rango); }
   };
-  const herramienta = (contenido, fn) => {
-    const b = btn(contenido, fn);
-    b.onpointerdown = (e) => e.preventDefault(); // no se pierde la selección
+  const seleccionadas = () => [...ed.children].filter((x) => x.tagName === "DIV" && rango?.intersectsNode(x));
+  const tipo = (t) => {
+    if (!linea()) document.execCommand("formatBlock", false, "div");
+    const lineas = seleccionadas().length ? seleccionadas() : [linea()].filter(Boolean);
+    const quitar = lineas.every((l) => l.dataset.t === t || (t === "c" && l.dataset.t === "x"));
+    lineas.forEach((l) => { if (quitar) delete l.dataset.t; else l.dataset.t = t; });
+  };
+  const botones = [];
+  const resaltar = () => botones.forEach(([b, activo]) => b.classList.toggle("on", !!activo()));
+  const herramienta = (contenido, fn, activo) => {
+    const b = btn(contenido, () => { recuperar(); fn(); resaltar(); });
+    b.onpointerdown = b.onmousedown = (e) => e.preventDefault();
+    botones.push([b, activo]);
     return b;
   };
+  const formatoBtn = (contenido, orden) => herramienta(contenido, () => document.execCommand(orden), () => document.queryCommandState(orden));
   const barra = h("div", { className: "fila barra" },
-    herramienta(h("b", {}, "N"), () => document.execCommand("bold")),
-    herramienta(h("u", {}, "S"), () => document.execCommand("underline")),
-    herramienta("☐ Casilla", () => tipo("c")), herramienta("• Punto", () => tipo("p")));
+    formatoBtn(h("b", {}, "N"), "bold"), formatoBtn(h("i", {}, "C"), "italic"), formatoBtn(h("u", {}, "S"), "underline"),
+    herramienta("☑", () => tipo("c"), () => ["c", "x"].includes(linea()?.dataset.t)),
+    herramienta("• ≡", () => tipo("p"), () => linea()?.dataset.t === "p"));
+  const alSeleccionar = () => {
+    const s = getSelection();
+    if (!s.rangeCount || !ed.contains(s.anchorNode)) return;
+    rango = s.getRangeAt(0).cloneRange();
+    resaltar();
+  };
+  document.addEventListener("selectionchange", alSeleccionar);
 
   ed.addEventListener("click", (e) => { // tocar el cuadro marca o desmarca
     const l = e.target.closest("div[data-t]");
@@ -306,37 +323,54 @@ function editarNota(n = {}) {
   const valores = () => ({ icono, titulo: titulo.value.trim(), subtitulo: subtitulo.value.trim(), texto: leerEditor(ed), fijada: fijada.checked });
   const inicial = JSON.stringify(valores());
   const d = h("dialog", { className: "nota" });
-  const salir = () => { d.close(); d.remove(); };
+  const salir = () => { document.removeEventListener("selectionchange", alSeleccionar); d.close(); d.remove(); despues?.(); };
   const cancelar = () => { if (JSON.stringify(valores()) === inicial || confirm("¿Descartar los cambios?")) salir(); };
   const guardar = () => {
     const ahora = tabla("Notas").find((x) => x.id === n.id);
     if (ahora && ahora.actualizada_en !== n.actualizada_en && !confirm("La nota ha cambiado en otro móvil. ¿Guardar la tuya encima?")) return;
     const v = valores();
-    salir();
     if (v.titulo || v.texto) saveRow("Notas", { ...n, ...v });
+    salir();
   };
   d.addEventListener("cancel", (e) => { e.preventDefault(); cancelar(); });
   d.append(
     h("div", { className: "fila cabecera" }, btn("✕", cancelar), h("h2", {}, n.id ? "Editar nota" : "Nueva nota"), btn("Guardar", guardar, "primary")),
     h("div", { className: "fila" }, boton, titulo), rejilla, h("div", { className: "fila" }, subtitulo), barra, ed,
-    h("label", { className: "fila" }, fijada, "Fijar arriba"),
-    ...(n.id ? [btn("Borrar nota", () => { if (confirm("¿Borrar la nota?")) { salir(); deleteRow("Notas", n.id); } })] : []));
+    h("div", { className: "pie" }, h("label", {}, fijada, "Fijar arriba"),
+    ...(n.id ? [btn("Borrar nota", () => { if (confirm("¿Borrar la nota?")) { despues = null; salir(); deleteRow("Notas", n.id); } }, "borrar")] : [])));
   document.body.append(d);
   d.showModal();
 }
 
+function verNota(id) {
+  const d = h("dialog", { className: "nota" });
+  const cerrar = () => { d.close(); d.remove(); };
+  const pintar = () => {
+    const n = tabla("Notas").find((x) => x.id === id);
+    if (!n) return cerrar();
+    const lineas = String(n.texto || "").split("\n");
+    d.replaceChildren(...[
+      h("div", { className: "fila cabecera" }, btn("✕", cerrar), h("h2", {}), btn("Editar", () => { cerrar(); editarNota(n, () => verNota(id)); }, "primary")),
+      h("div", { className: "titulo-nota" }, h("span", {}, n.icono || "📝"), h("div", {}, h("h1", {}, n.titulo || "Sin título"), n.subtitulo && suave(n.subtitulo))),
+      h("div", { className: "lectura" }, lineas.map((l, i) => CASILLA.test(l)
+        ? h("button", { type: "button", className: "casilla" + (l.startsWith("- [x]") ? " hecha" : ""), onclick: () => { alternarCasilla(id, i); pintar(); } }, l.startsWith("- [x]") ? "☑ " : "☐ ", formato(l.replace(CASILLA, "")))
+        : h("p", {}, l.startsWith("- ") ? ["• ", formato(l.slice(2))] : l ? formato(l) : h("br", {})))),
+      h("div", { className: "fila" },
+        lineas.some((l) => l.startsWith("- [x]")) && btn("Marcadas al final", () => { marcadasAlFinal(id); pintar(); }),
+        btn("Copiar", () => navigator.clipboard.writeText(String(n.texto || "").replace(/\*\*|__|~/g, "")).then(() => alert("Texto copiado.")))),
+    ].filter(Boolean));
+  };
+  d.addEventListener("cancel", cerrar);
+  document.body.append(d);
+  pintar();
+  d.showModal();
+}
 function pantallaNotas() {
   const notas = [...tabla("Notas")].sort((a, b) => b.fijada - a.fijada || String(b.actualizada_en).localeCompare(a.actualizada_en));
   return [btn("+ Nota", () => editarNota(), "primary"), ...notas.map((n) => {
-    const lineas = String(n.texto || "").split("\n");
-    return card(`${n.icono || "📝"} ${n.titulo || "Sin título"}`,
-      n.subtitulo && suave(n.subtitulo),
-      lineas.map((l, i) => CASILLA.test(l)
-        ? h("button", { type: "button", className: "casilla", onclick: () => alternarCasilla(n.id, i) }, l.startsWith("- [x]") ? "☑ " : "☐ ", formato(l.replace(CASILLA, "")))
-        : h("p", {}, l.startsWith("- ") ? ["• ", formato(l.slice(2))] : formato(l))),
-      h("div", { className: "fila" }, btn("Editar", () => editarNota(n)),
-        lineas.some((l) => l.startsWith("- [x]")) && btn("Marcadas al final", () => marcadasAlFinal(n.id)),
-        btn("Copiar", () => navigator.clipboard.writeText(String(n.texto || "").replace(/\*\*|__/g, "")).then(() => say("Texto copiado.")))));
+    const t = h("div", { className: "card titulo-nota", onclick: () => verNota(n.id) }, h("span", {}, n.icono || "📝"),
+      h("div", {}, h("h1", {}, n.titulo || "Sin título"), n.subtitulo && suave(n.subtitulo)), n.fijada && h("small", {}, "📌"));
+    return t;
   })];
 }
 
@@ -490,7 +524,7 @@ function pantallaBuscar() {
       bloque("Compra", r.compra.map((a) => ficha(a))),
       bloque("Agenda", r.agenda.map((e) => editable(row(e, e.start.slice(0, 10)), e))),
       bloque("Recetas", r.recetas.map((x) => btn(x.nombre, () => editarReceta(x)))),
-      bloque("Notas", r.notas.map((n) => btn(n.titulo || "Sin título", () => editarNota(n)))),
+      bloque("Notas", r.notas.map((n) => btn(n.titulo || "Sin título", () => verNota(n.id)))),
       consulta && !Object.values(r).some((x) => x.length) && suave("Sin resultados."),
     ].filter(Boolean));
   };
@@ -500,7 +534,7 @@ function pantallaBuscar() {
 }
 
 // ---------- Configuración ----------
-const VERSION = 14;
+const VERSION = 15;
 const ajuste = (clave) => tabla("Ajustes").find((x) => x.clave === clave)?.valor || "";
 const COLORES = [["#1f6f5c", "Verde"], ["#1f5f8f", "Azul"], ["#7a4a8f", "Morado"], ["#b0532f", "Teja"], ["#37474f", "Gris"]];
 const aplicarColor = () => document.documentElement.style.setProperty("--acento", ajuste("accent_color") || "#1f6f5c");
